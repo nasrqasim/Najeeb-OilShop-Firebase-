@@ -153,7 +153,7 @@ export function limit(n: number): any {
   return clientLimit(n);
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number = 2500): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms: number = 1200): Promise<T> {
   return Promise.race([
     promise,
     new Promise<T>((_, reject) => setTimeout(() => reject(new Error("Firestore timeout")), ms))
@@ -171,7 +171,7 @@ export async function getDocs(target: any): Promise<any> {
           if (c.type === "limit") ref = ref.limit(c.n);
         }
       }
-      const snap = await withTimeout(ref.get(), 2500);
+      const snap: any = await withTimeout<any>(ref.get(), 2500);
       if (snap && snap.docs && snap.docs.length > 0) {
         return {
           forEach: (cb: any) => snap.docs.forEach((doc: any) => cb({ id: doc.id, data: () => doc.data() })),
@@ -199,7 +199,7 @@ export async function getDocs(target: any): Promise<any> {
 export async function getDoc(target: any): Promise<any> {
   if (isServer) {
     try {
-      const snap = await withTimeout(adminDb.doc(target.path).get(), 2500);
+      const snap: any = await withTimeout<any>(adminDb.doc(target.path).get(), 2500);
       if (snap && snap.exists) {
         return {
           exists: () => snap.exists,

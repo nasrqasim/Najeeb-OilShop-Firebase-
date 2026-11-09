@@ -1,35 +1,52 @@
-import fs from "fs";
-import path from "path";
+import partiesData from "@/data/backup/parties.json";
+import itemsData from "@/data/backup/items.json";
+import invoicesData from "@/data/backup/invoices.json";
+import cashReceiptsData from "@/data/backup/cashreceipts.json";
+import cashPaymentsData from "@/data/backup/cashpayments.json";
+import journalEntriesData from "@/data/backup/journalentries.json";
+import categoriesData from "@/data/backup/categories.json";
+import accountsData from "@/data/backup/accounts.json";
+import banksData from "@/data/backup/banks.json";
+import shopProfilesData from "@/data/backup/shopprofiles.json";
+import unitsData from "@/data/backup/units.json";
+import financialYearsData from "@/data/backup/financialyears.json";
+import openingBalancesData from "@/data/backup/openingbalances.json";
+import printFormatsData from "@/data/backup/printformats.json";
+import documentSettingsData from "@/data/backup/documentsettings.json";
+import inventorySettingsData from "@/data/backup/inventorysettings.json";
+import otherIncomesData from "@/data/backup/otherincomes.json";
+import payrollsData from "@/data/backup/payrolls.json";
+import salaryAdvancesData from "@/data/backup/salaryadvances.json";
+import usersData from "@/data/backup/users.json";
 
-const memoryStore = new Map<string, any[]>();
+const memoryStore = new Map<string, any[]>([
+  ["parties", partiesData as any[]],
+  ["items", itemsData as any[]],
+  ["invoices", invoicesData as any[]],
+  ["cashreceipts", cashReceiptsData as any[]],
+  ["cashpayments", cashPaymentsData as any[]],
+  ["journalentries", journalEntriesData as any[]],
+  ["categories", categoriesData as any[]],
+  ["accounts", accountsData as any[]],
+  ["banks", banksData as any[]],
+  ["shopprofiles", shopProfilesData as any[]],
+  ["units", unitsData as any[]],
+  ["financialyears", financialYearsData as any[]],
+  ["openingbalances", openingBalancesData as any[]],
+  ["printformats", printFormatsData as any[]],
+  ["documentsettings", documentSettingsData as any[]],
+  ["inventorysettings", inventorySettingsData as any[]],
+  ["otherincomes", otherIncomesData as any[]],
+  ["payrolls", payrollsData as any[]],
+  ["salaryadvances", salaryAdvancesData as any[]],
+  ["users", usersData as any[]],
+]);
 
 export function getCollectionData(colName: string): any[] {
   const normalized = colName.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (memoryStore.has(normalized)) {
     return memoryStore.get(normalized)!;
   }
-
-  const possiblePaths = [
-    path.join(process.cwd(), "src", "data", "backup", `${normalized}.json`),
-    path.join(process.cwd(), "oilshop", "src", "data", "backup", `${normalized}.json`),
-    path.join(__dirname, "..", "..", "data", "backup", `${normalized}.json`)
-  ];
-
-  for (const filePath of possiblePaths) {
-    if (fs.existsSync(filePath)) {
-      try {
-        const raw = fs.readFileSync(filePath, "utf8");
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          memoryStore.set(normalized, parsed);
-          return parsed;
-        }
-      } catch (err) {
-        console.error(`Error reading fallback data for ${normalized}:`, err);
-      }
-    }
-  }
-
   return [];
 }
 

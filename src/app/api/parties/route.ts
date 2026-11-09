@@ -1,6 +1,6 @@
 import { fail, ok } from "@/lib/api";
 import { getAllParties, createParty } from "@/lib/firestore/partiesRepository";
-import { getCustomerAdvanceStats, adjustManualBalancesForClosing } from "@/services/posting/invoicePostingHelper";
+import { getAllCustomerAdvanceStatsMap, adjustManualBalancesForClosing } from "@/services/posting/invoicePostingHelper";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 
@@ -21,17 +21,16 @@ export async function GET(req: Request) {
 
   const rows = await getAllParties(filterType);
 
-  const rowsWithStats = await Promise.all(rows.map(async (r: any) => {
+  // Optimize: single pre-aggregation pass for advanceStats across all customers
+  const statsMap = await getAllCustomerAdvanceStatsMap();
+
+  const rowsWithStats = rows.map((r: any) => {
     if (r.type === "Customer") {
-      try {
-        const stats = await getCustomerAdvanceStats(String(r._id || r.id));
-        return { ...r, advanceStats: stats };
-      } catch (err) {
-        return r;
-      }
+      const stats = statsMap[String(r._id || r.id)] || { totalAdvance: 0, totalUsed: 0, totalRefunded: 0, remainingAdvance: 0 };
+      return { ...r, advanceStats: stats };
     }
     return r;
-  }));
+  });
 
   return ok(rowsWithStats);
 }

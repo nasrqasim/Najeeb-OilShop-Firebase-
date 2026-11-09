@@ -476,6 +476,80 @@ export async function getCustomerAdvanceStats(customerId: string) {
   return { totalAdvance, totalUsed, totalRefunded, remainingAdvance };
 }
 
+export async function getAllCustomerAdvanceStatsMap(): Promise<Record<string, { totalAdvance: number; totalUsed: number; totalRefunded: number; remainingAdvance: number }>> {
+  try {
+    const [entries, allCashReceipts, allInvoices, allCashPayments, allBankPayments] = await Promise.all([
+      getDocuments("journal_entries"),
+      getDocuments("cash_receipts"),
+      getDocuments("invoices"),
+      getDocuments("cash_payments"),
+      getDocuments("bank_payments")
+    ]);
+
+    const statsMap: Record<string, { totalAdvance: number; totalUsed: number; totalRefunded: number; remainingAdvance: number }> = {};
+
+    const ensureParty = (partyId: string) => {
+      if (!statsMap[partyId]) {
+        statsMap[partyId] = { totalAdvance: 0, totalUsed: 0, totalRefunded: 0, remainingAdvance: 0 };
+      }
+      return statsMap[partyId];
+    };
+
+    const voucherToCustomerId = new Map<string, string>();
+    for (const r of allCashReceipts) {
+      if (r.partyId && r.status !== "Cancelled" && ["Advance", "Deposit", "Extra Cash"].includes(r.partyReceiptType)) {
+        voucherToCustomerId.set(String(r.receiptNumber), String(r.partyId));
+        ensureParty(String(r.partyId));
+      }
+    }
+
+    for (const e of entries) {
+      if (e.accountCode === "2120") {
+        const custIdFromVoucher = voucherToCustomerId.get(String(e.voucherNo));
+        if (custIdFromVoucher) {
+          const stats = ensureParty(custIdFromVoucher);
+          stats.totalAdvance += Number(e.credit) || 0;
+        }
+        if (Number(e.debit) > 0 && e.partyId) {
+          const stats = ensureParty(String(e.partyId));
+          stats.totalRefunded += Number(e.debit);
+        }
+      }
+    }
+
+    for (const inv of allInvoices) {
+      if (inv.partyId && inv.useAdvance === true && Number(inv.advanceAmountUsed) > 0) {
+        const stats = ensureParty(String(inv.partyId));
+        stats.totalUsed += Number(inv.advanceAmountUsed) || 0;
+      }
+    }
+
+    for (const p of allCashPayments) {
+      if (p.partyId && p.isRefund === true && p.status === "Posted") {
+        const stats = ensureParty(String(p.partyId));
+        stats.totalRefunded += Number(p.amount) || 0;
+      }
+    }
+
+    for (const p of allBankPayments) {
+      if (p.vendor && p.isRefund === true && p.status === "Posted") {
+        const stats = ensureParty(String(p.vendor));
+        stats.totalRefunded += Number(p.amount) || 0;
+      }
+    }
+
+    for (const key of Object.keys(statsMap)) {
+      const s = statsMap[key];
+      s.remainingAdvance = Math.max(0, s.totalAdvance - s.totalUsed - s.totalRefunded);
+    }
+
+    return statsMap;
+  } catch (err) {
+    console.error("Error building customer advance stats map:", err);
+    return {};
+  }
+}
+
 export async function postCashReceiptJournalEntries(receipt: any) {
   await deleteJournalEntriesByVoucherNo(receipt.receiptNumber);
 

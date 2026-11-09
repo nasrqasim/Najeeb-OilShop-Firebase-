@@ -2114,13 +2114,13 @@
     "subCategoryId": "6a0886a269b7ec2fea6319c6",
     "litersInCtn": 12,
     "gallonsInCtn": 4,
-    "purchaseRate": 16200,
+    "purchaseRate": 20500,
     "wholesaleRate": 23400,
     "retailRate": 23400,
     "stockQtyCartons": 0.2083,
     "reorderLevel": 1,
     "createdAt": "2026-05-16T15:00:50.160Z",
-    "updatedAt": "2026-09-28T08:29:48.158Z",
+    "updatedAt": "2026-11-07T14:13:15.957Z",
     "unit": "Carton"
   },
   {

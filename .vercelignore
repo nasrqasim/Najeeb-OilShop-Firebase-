@@ -10,3 +10,7 @@ tsconfig.tsbuildinfo
 *.xlsx
 *.pdf
 build_output.txt
+scripts/migration/backups/
+scripts/migration/logs/
+scratch/
+*.sha256
