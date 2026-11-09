@@ -8745,7 +8745,7 @@
     "receiptNumber": "CRV-00380",
     "receiptType": "party",
     "date": "2026-10-29",
-    "partyId": "6a0dcf67c85244a18f907363",
+    "partyId": "6a0dcf98c85244a18f907368",
     "cashAccountId": "6a002142223df41a87258ae5",
     "cashAccountTitle": "Cash Hand",
     "reference": "September Ka Bill",
@@ -8761,7 +8761,7 @@
     "contraLines": [],
     "partyLines": [],
     "createdAt": "2026-10-29T13:02:53.213Z",
-    "updatedAt": "2026-10-29T13:02:53.213Z",
+    "updatedAt": "2026-11-09T11:11:35.332Z",
     "__v": 0
   },
   {
@@ -8769,7 +8769,7 @@
     "receiptNumber": "CRV-00381",
     "receiptType": "party",
     "date": "2026-10-29",
-    "partyId": "6a0dcf98c85244a18f907368",
+    "partyId": "6a0dcfd2c85244a18f90736d",
     "cashAccountId": "6a002142223df41a87258ae5",
     "cashAccountTitle": "Cash Hand",
     "reference": "September Ka Bill",
@@ -8785,7 +8785,7 @@
     "contraLines": [],
     "partyLines": [],
     "createdAt": "2026-10-29T13:03:26.200Z",
-    "updatedAt": "2026-10-29T13:03:26.200Z",
+    "updatedAt": "2026-11-09T11:31:43.524Z",
     "__v": 0
   },
   {
