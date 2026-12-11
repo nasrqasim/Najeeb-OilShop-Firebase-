@@ -13,6 +13,7 @@ export default async function ProtectedLayout({ children }: { children: ReactNod
       user={{
         name: session.user.name!,
         role: session.user.role,
+        permissions: (session.user as any).permissions || [],
       }}
     >
       {children}

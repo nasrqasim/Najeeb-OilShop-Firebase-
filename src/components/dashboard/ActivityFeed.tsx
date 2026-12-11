@@ -1,183 +1,235 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Activity, ExternalLink, Package, ShoppingCart, User, Shield, Info, CheckCircle2, Clock, LogIn, Database } from "lucide-react";
+import { 
+  Activity, 
+  ExternalLink, 
+  Package, 
+  ShoppingCart, 
+  User, 
+  Shield, 
+  Clock, 
+  Database,
+  Trash2,
+  Receipt,
+  ArrowUpRight,
+  ArrowDownRight,
+  TrendingDown,
+  Circle
+} from "lucide-react";
 import Link from "next/link";
 
 export default function ActivityFeed() {
   const [activeTab, setActiveTab] = useState("Transactions");
   const [transactions, setTransactions] = useState<any[]>([]);
+  const [activeUsers, setActiveUsers] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const tabs = ["Transactions", "Activities", "Active Users"];
+  const tabs = ["Transactions", "Active Users"];
+
+  const fetchActivity = async () => {
+    try {
+      const res = await fetch("/api/activity-feed");
+      const json = await res.json();
+      if (json.ok && json.data) {
+        setTransactions(json.data.transactions || []);
+        setActiveUsers(json.data.activeUsers || []);
+      }
+    } catch (e) {
+      console.error("ActivityFeed error:", e);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    if (activeTab === "Transactions") {
-      const fetchTransactions = async () => {
-        setIsLoading(true);
-        try {
-          const res = await fetch("/api/journal-entries");
-          const json = await res.json();
-          if (json.ok) {
-            // Map Journal Entries to Activity Feed format
-            const mapped = json.data.slice(0, 10).map((j: any) => ({
-              id: j.voucherNo,
-              status: "Posted",
-              user: "System",
-              type: j.accountTitle,
-              time: new Date(j.date).toLocaleDateString(),
-              amount: (j.debit > 0 ? `+Rs.${j.debit}` : `-Rs.${j.credit}`),
-              color: "bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500",
-              amountColor: j.debit > 0 ? "text-emerald-500" : "text-rose-500",
-              Icon: j.debit > 0 ? ShoppingCart : Package,
-              iconBg: j.debit > 0 ? "bg-emerald-50 text-emerald-500" : "bg-rose-50 text-rose-500",
-              typeColor: j.debit > 0 ? "text-emerald-500" : "text-rose-500"
-            }));
-            setTransactions(mapped);
-          }
-        } catch (e) {
-          console.error(e);
-        } finally {
-          setIsLoading(false);
-        }
-      };
-      fetchTransactions();
-    }
-  }, [activeTab]);
+    fetchActivity();
+    const interval = setInterval(fetchActivity, 30000); // 30s auto-refresh
+    return () => clearInterval(interval);
+  }, []);
 
-  const activities = [
-    { title: "System Ready", desc: "Al Hadeed Traders ERP is online and connected to Atlas.", time: "Live", Icon: Database, iconBg: "bg-purple-50 text-purple-600" },
-  ];
-
-  const activeUsers = [
-    { initials: "U", name: "Current User", role: "admin", time: "Now", status: "online", color: "bg-maroon-800 text-white" },
-  ];
+  const onlineCount = activeUsers.filter((u) => u.status === "online").length;
+  const offlineCount = activeUsers.filter((u) => u.status === "offline").length;
 
   return (
     <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 lg:p-8 shadow-sm border border-slate-100 dark:border-slate-800 h-full flex flex-col transition-all duration-300">
+      {/* Header */}
       <div className="flex items-start justify-between mb-6">
         <div>
-            <div className="flex items-center gap-3 mb-1">
+          <div className="flex items-center gap-3 mb-1">
             <div className="p-2 bg-maroon-50 dark:bg-maroon-900/30 text-maroon-800 dark:text-maroon-400 rounded-lg">
-                <Activity size={18} />
+              <Activity size={18} />
             </div>
-            <h2 className="text-lg font-black text-slate-800 dark:text-slate-100 dark:text-white tracking-tight">Activity Feed</h2>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 dark:text-slate-500 font-medium">Recent transactions and system activities</p>
+            <h2 className="text-lg font-black text-slate-800 dark:text-slate-100 tracking-tight">
+              Live Activity & Audit Feed
+            </h2>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+            Real-time sales, purchases, cash entries & deleted audit trail
+          </p>
         </div>
         <Link 
-          href="/reports" 
-          className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-maroon-800 transition-colors border border-slate-200 dark:border-slate-800 dark:border-slate-700 px-3 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800"
+          href="/reports/financial/ledger" 
+          className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-maroon-800 transition-colors border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
         >
-          View More
+          View Ledgers
           <ExternalLink size={12} />
         </Link>
       </div>
 
+      {/* Tabs */}
       <div className="flex gap-1 p-1 bg-slate-50 dark:bg-slate-800/50 rounded-2xl mb-6">
         {tabs.map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`flex-1 py-2.5 rounded-xl text-[10px] uppercase tracking-widest font-black transition-all ${
+            className={`flex-1 py-2.5 rounded-xl text-[10px] uppercase tracking-widest font-black transition-all cursor-pointer ${
               activeTab === tab 
                 ? "bg-maroon-800 text-white shadow-md" 
-                : "text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:text-slate-100 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-800"
+                : "text-slate-400 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
             }`}
           >
-            {tab}
+            {tab === "Transactions" ? `Transactions (${transactions.length})` : `Active Users (${onlineCount} Online)`}
           </button>
         ))}
       </div>
 
+      {/* Content */}
       <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-3">
-        {activeTab === "Transactions" && (
+        {isLoading && (
+          <div className="py-8 text-center text-slate-400">
+            <div className="w-5 h-5 border-2 border-maroon-800 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
+            <p className="text-xs">Loading live activities...</p>
+          </div>
+        )}
+
+        {/* 1. TRANSACTIONS & DELETED ENTRIES TAB */}
+        {!isLoading && activeTab === "Transactions" && (
           transactions.length > 0 ? (
-            transactions.map((item) => (
-              <div key={item.id} className="flex items-center justify-between p-4 rounded-2xl border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800/50 transition-colors group cursor-pointer bg-white dark:bg-slate-900 shadow-sm">
-                <div className="flex items-center gap-4">
-                  <div className={`p-3 rounded-full ${item.iconBg} dark:bg-slate-800 dark:text-slate-200`}>
-                    <item.Icon size={16} />
+            transactions.map((item, idx) => (
+              <div 
+                key={item.id || idx} 
+                className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
+                  item.isDeleted 
+                    ? "bg-rose-50/70 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/50" 
+                    : "bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className={`p-2.5 rounded-xl shrink-0 ${
+                    item.isDeleted
+                      ? "bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300"
+                      : item.amountFormatted?.startsWith("+")
+                      ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"
+                      : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  }`}>
+                    {item.isDeleted ? (
+                      <Trash2 size={16} />
+                    ) : item.type.includes("Sale") ? (
+                      <ShoppingCart size={16} />
+                    ) : item.type.includes("Purchase") ? (
+                      <Package size={16} />
+                    ) : (
+                      <Receipt size={16} />
+                    )}
                   </div>
-                  <div className="space-y-1">
+                  <div>
                     <div className="flex items-center gap-2">
-                        <p className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-maroon-800 dark:group-hover:text-maroon-400 transition-colors">{item.id}</p>
-                        <span className={`px-2 py-0.5 rounded text-[8px] font-bold ${item.color} dark:bg-slate-800 dark:text-slate-400 dark:text-slate-500`}>
-                            {item.status}
-                        </span>
+                      <p className={`text-xs font-black ${item.isDeleted ? "text-rose-700 dark:text-rose-300" : "text-slate-900 dark:text-white"}`}>
+                        {item.type}
+                      </p>
+                      <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                        #{item.voucherNo}
+                      </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 dark:text-slate-500 font-medium">{item.user}</p>
-                    <div className="flex items-center gap-2 text-[10px] font-medium">
-                        <span className={item.typeColor}>{item.type}</span>
-                        <span className="text-slate-300 dark:text-slate-700 dark:text-slate-200">•</span>
-                        <span className="text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 flex items-center gap-1"><Clock size={10}/> {item.time}</span>
-                    </div>
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {item.party}
+                    </p>
                   </div>
                 </div>
+
                 <div className="text-right">
-                  <p className={`text-sm font-black ${item.amountColor}`}>{item.amount}</p>
+                  <p className={`text-xs font-black font-mono ${
+                    item.isDeleted 
+                      ? "text-rose-600 line-through" 
+                      : item.amountFormatted?.startsWith("+") 
+                      ? "text-emerald-600 dark:text-emerald-400" 
+                      : "text-slate-800 dark:text-slate-200"
+                  }`}>
+                    {item.amountFormatted}
+                  </p>
+                  <p className="text-[10px] text-slate-400 dark:text-slate-500 flex items-center justify-end gap-1 mt-0.5">
+                    <Clock size={10} /> {new Date(item.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </p>
                 </div>
               </div>
             ))
           ) : (
-            <div className="py-12 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+            <div className="py-8 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
               <Activity size={24} className="mx-auto mb-2 opacity-40" />
-              <p className="text-xs font-bold">No recent transactions</p>
-              <p className="text-[10px] text-slate-400">Transactions will appear here as vouchers are created</p>
+              <p className="text-xs font-bold">No recent activities</p>
             </div>
           )
         )}
 
-        {activeTab === "Activities" && activities.map((item, idx) => (
-          <div key={idx} className="flex items-start gap-4 p-4 rounded-2xl border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800/50 transition-colors bg-white dark:bg-slate-900 shadow-sm">
-            <div className={`p-3 rounded-full shrink-0 ${item.iconBg} dark:bg-slate-800 dark:text-slate-200`}>
-              <item.Icon size={16} />
+        {/* 2. ACTIVE USERS TAB */}
+        {!isLoading && activeTab === "Active Users" && (
+          <div className="space-y-5">
+            <div className="flex justify-around p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800">
+              <div className="text-center">
+                <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">{onlineCount}</p>
+                <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Online Now</p>
+              </div>
+              <div className="w-px bg-slate-200 dark:bg-slate-700"></div>
+              <div className="text-center">
+                <p className="text-2xl font-black text-slate-400">{offlineCount}</p>
+                <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Offline</p>
+              </div>
             </div>
-            <div>
-              <p className="text-sm font-bold text-slate-800 dark:text-slate-100 mb-0.5">{item.title}</p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 dark:text-slate-500 mb-1.5">{item.desc}</p>
-              <p className="text-[10px] text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 font-medium flex items-center gap-1"><Clock size={10} /> {item.time}</p>
+
+            <div className="space-y-2">
+              {activeUsers.map((user, idx) => (
+                <div 
+                  key={user.id || idx} 
+                  className="flex items-center justify-between p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="relative">
+                      <div className="w-10 h-10 rounded-2xl bg-maroon-800 text-white flex items-center justify-center font-black text-xs shadow-sm">
+                        {user.initials}
+                      </div>
+                      <span className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-slate-900 ${
+                        user.status === "online" ? "bg-emerald-500 animate-pulse" : "bg-slate-300 dark:bg-slate-600"
+                      }`}></span>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-black text-slate-900 dark:text-white leading-tight">
+                          {user.name}
+                        </p>
+                        <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider ${
+                          user.status === "online" 
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300" 
+                            : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                        }`}>
+                          {user.status === "online" ? "Active Now" : "Offline"}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 uppercase tracking-wider font-bold mt-0.5">
+                        Role: {user.role}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    <p className="text-xs font-bold text-slate-700 dark:text-slate-300">{user.lastActive}</p>
+                    <p className="text-[10px] text-slate-400 flex items-center justify-end gap-1 mt-0.5">
+                      <Clock size={10} /> Login: {user.loginTime}
+                    </p>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
-        ))}
-
-        {activeTab === "Active Users" && (
-            <div className="space-y-6">
-                <div className="flex justify-between px-6 pb-6 pt-2 border-b border-slate-100 dark:border-slate-800">
-                    <div className="text-center">
-                        <p className="text-3xl font-black text-emerald-500 mb-1">1</p>
-                        <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest">Online</p>
-                    </div>
-                    <div className="text-center">
-                        <p className="text-3xl font-black text-amber-500 mb-1">0</p>
-                        <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest">Away</p>
-                    </div>
-                    <div className="text-center">
-                        <p className="text-3xl font-black text-slate-300 dark:text-slate-600 dark:text-slate-300 mb-1">1</p>
-                        <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest">Offline</p>
-                    </div>
-                </div>
-                <div className="space-y-2">
-                    {activeUsers.map((user, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-3 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800/50 transition-colors border border-transparent hover:border-slate-100 dark:border-slate-800 dark:hover:border-slate-800">
-                        <div className="flex items-center gap-3">
-                        <div className="relative">
-                            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-black text-sm ${user.color}`}>
-                                {user.initials}
-                            </div>
-                            <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-slate-900 ${user.status === 'online' ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'}`}></div>
-                        </div>
-                        <div>
-                            <p className="text-sm font-bold text-slate-800 dark:text-slate-100 dark:text-slate-200 leading-none mb-1.5">{user.name}</p>
-                            <p className="text-[10px] text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest">{user.role}</p>
-                        </div>
-                        </div>
-                        <div className="text-right">
-                        <p className="text-[10px] text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest">{user.time}</p>
-                        </div>
-                    </div>
-                    ))}
-                </div>
-            </div>
         )}
       </div>
     </div>

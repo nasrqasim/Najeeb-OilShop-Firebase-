@@ -1,5 +1,5 @@
 import { fail, ok } from "@/lib/api";
-import { getDocumentById, updateDocument, deleteDocument } from "@/lib/firestore/genericRepository";
+import { getDocumentById, updateDocument, deleteDocument, createDocument } from "@/lib/firestore/genericRepository";
 import { generateInvoiceJournalEntries, recalculatePartyBalance, deleteJournalEntriesByInvoiceId } from "@/services/posting/invoicePostingHelper";
 import { normalizeInvoicePayload } from "@/lib/invoicePayload";
 import { getPopulatedInvoice } from "@/lib/invoiceQueries";
@@ -31,8 +31,14 @@ export async function GET(_: Request, { params }: { params: { id: string } }) {
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   try {
     const session = await getServerSession(authOptions);
-    const role = session?.user?.role;
-    const normalizedRole = (role || "").toLowerCase().replace(/\s+/g, "");
+    const role = (session?.user?.role || "").toLowerCase().replace(/\s+/g, "");
+    const normalizedRole = role;
+    const isSuperAdmin = role === "admin" || role === "superadmin";
+    const perms = (session?.user as any)?.permissions;
+
+    if (!isSuperAdmin && Array.isArray(perms) && !perms.includes("can_edit") && !perms.includes("edit")) {
+      return fail("Permission denied: You do not have authority to edit saved transactions.", 403);
+    }
 
     if (normalizedRole === "sales_user" || normalizedRole === "salesuser") {
       const existing = await getDocumentById("invoices", params.id);
@@ -78,8 +84,14 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 export async function DELETE(_: Request, { params }: { params: { id: string } }) {
   try {
     const session = await getServerSession(authOptions);
-    const role = session?.user?.role;
-    const normalizedRole = (role || "").toLowerCase().replace(/\s+/g, "");
+    const role = (session?.user?.role || "").toLowerCase().replace(/\s+/g, "");
+    const normalizedRole = role;
+    const isSuperAdmin = role === "admin" || role === "superadmin";
+    const perms = (session?.user as any)?.permissions;
+
+    if (!isSuperAdmin && Array.isArray(perms) && !perms.includes("can_delete") && !perms.includes("delete")) {
+      return fail("Permission denied: You do not have authority to delete transactions.", 403);
+    }
 
     if (normalizedRole === "sales_user" || normalizedRole === "salesuser") {
       const existing = await getDocumentById("invoices", params.id);
@@ -88,8 +100,20 @@ export async function DELETE(_: Request, { params }: { params: { id: string } })
       }
     }
     
-    const invoice = await getDocumentById("invoices", params.id);
+    const invoice: any = await getDocumentById("invoices", params.id);
     const partyId = invoice?.partyId;
+
+    if (invoice) {
+      await createDocument("deleted_transactions", {
+        voucherNo: invoice.invoiceNo || invoice.serialNo || params.id,
+        type: invoice.type === "sale" ? "Sale Invoice" : invoice.type === "purchase" ? "Purchase Invoice" : "Invoice",
+        partyName: invoice.partyName || invoice.customerName || "Customer",
+        amount: Number(invoice.totalAmount) || 0,
+        deletedAt: new Date().toISOString(),
+        deletedBy: session?.user?.name || session?.user?.email || "Admin",
+        reason: "Deleted from invoices ledger"
+      }).catch(() => null);
+    }
 
     await deleteDocument("invoices", params.id);
     await deleteJournalEntriesByInvoiceId(params.id);

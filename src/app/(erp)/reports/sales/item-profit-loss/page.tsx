@@ -3,6 +3,7 @@
 import ERPReportLayout from "@/components/erp/reports/ERPReportLayout";
 import { Download, Printer, Play, TrendingUp, TrendingDown, DollarSign, Percent, Package, BarChart3, RefreshCw, FileSpreadsheet } from "lucide-react";
 import { exportToExcel, printPage } from "@/lib/excel";
+import { computeCanonicalFIFOPnL } from "@/lib/fifoProfitEngine";
 import { useState, useEffect, useMemo } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts';
 import { getDefaultDateRange } from "@/lib/dateUtils";
@@ -18,38 +19,43 @@ export default function ItemProfitLossReportPage() {
   const [selectedCategory, setSelectedCategory] = useState("All");
 
   const [rawSales, setRawSales] = useState<any[]>([]);
+  const [rawPurchases, setRawPurchases] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [itemsList, setItemsList] = useState<any[]>([]);
   const [categoriesList, setCategoriesList] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
-  useEffect(() => {
-    async function fetchFilterData() {
-      setIsLoading(true);
-      try {
-        const [salesRes, partiesRes, itemsRes, catsRes] = await Promise.all([
-          fetch('/api/sales'),
-          fetch('/api/parties?type=Customer'),
-          fetch('/api/items'),
-          fetch('/api/categories')
-        ]);
-        const [salesJson, partiesJson, itemsJson, catsJson] = await Promise.all([
-          salesRes.json(),
-          partiesRes.json(),
-          itemsRes.json(),
-          catsRes.json()
-        ]);
+    const fetchFilterData = async () => {
+    setIsLoading(true);
+    try {
+      const [salesRes, partiesRes, itemsRes, catsRes, purchRes] = await Promise.all([
+        fetch('/api/sales'),
+        fetch('/api/parties?type=Customer'),
+        fetch('/api/items'),
+        fetch('/api/categories'),
+        fetch('/api/purchases')
+      ]);
+      const [salesJson, partiesJson, itemsJson, catsJson, purchJson] = await Promise.all([
+        salesRes.json(),
+        partiesRes.json(),
+        itemsRes.json(),
+        catsRes.json(),
+        purchRes.json()
+      ]);
 
-        if (salesJson.ok && salesJson.data) setRawSales(salesJson.data);
-        if (partiesJson.ok && partiesJson.data) setCustomers(partiesJson.data);
-        if (itemsJson.ok && itemsJson.data) setItemsList(itemsJson.data);
-        if (catsJson.ok && catsJson.data) setCategoriesList(catsJson.data);
-      } catch (error) {
-        console.error("Error fetching item P&L data:", error);
-      } finally {
-        setIsLoading(false);
-      }
+      if (salesJson.ok && salesJson.data) setRawSales(salesJson.data);
+      if (partiesJson.ok && partiesJson.data) setCustomers(partiesJson.data);
+      if (itemsJson.ok && itemsJson.data) setItemsList(itemsJson.data);
+      if (catsJson.ok && catsJson.data) setCategoriesList(catsJson.data);
+      if (purchJson.ok && purchJson.data) setRawPurchases(purchJson.data);
+    } catch (error) {
+      console.error("Error fetching item P&L data:", error);
+    } finally {
+      setIsLoading(false);
     }
+  };
+
+  useEffect(() => {
     fetchFilterData();
   }, []);
 
@@ -98,82 +104,23 @@ export default function ItemProfitLossReportPage() {
     });
   }, [itemsList, selectedCategory, matchingCategoryIds]);
 
-  // Compute filtered Item-wise Profit & Loss
-  const data = useMemo(() => {
-    const itemMap: Record<string, any> = {};
+  // Compute canonical Item-wise Profit & Loss with strict FIFO costing
+  const calculationResult = useMemo(() => {
+    return computeCanonicalFIFOPnL(rawSales, rawPurchases, itemsList, customers, {
+      fromDate,
+      toDate,
+      selectedCustomer,
+      selectedCustomerCategory,
+      selectedItem,
+      selectedCategory,
+      matchingCategoryIds
+    });
+  }, [rawSales, rawPurchases, itemsList, customers, fromDate, toDate, selectedCustomer, selectedCustomerCategory, selectedItem, selectedCategory, matchingCategoryIds]);
 
-    const fromTime = fromDate ? new Date(fromDate).setHours(0, 0, 0, 0) : 0;
-    const toTime = toDate ? new Date(toDate).setHours(23, 59, 59, 999) : Infinity;
-
-    rawSales
-      .filter((s: any) => s.type !== 'quotation' && s.type !== 'sale_order' && s.status !== 'cancelled' && s.status !== 'Cancelled')
-      .forEach((s: any) => {
-        // Date filter
-        const invDate = new Date(s.date || s.createdAt || 0).getTime();
-        if (invDate < fromTime || invDate > toTime) return;
-
-        // Customer filter
-        const partyId = String(s.partyId?._id || s.partyId || s.customer || "");
-        if (selectedCustomer !== "All" && partyId !== selectedCustomer) return;
-
-        // Customer Category filter
-        const custObj = customerMap.get(partyId) || s.partyId;
-        const custCat = custObj?.category || custObj?.customerCategory || custObj?.group || "";
-        if (selectedCustomerCategory !== "All" && String(custCat).toLowerCase() !== String(selectedCustomerCategory).toLowerCase()) return;
-
-        const factor = (s.type === 'sale_return' || s.type === 'non_tax_sale_return' || s.type === 'pos_return') ? -1 : 1;
-
-        s.lines?.forEach((line: any) => {
-          const rawItemId = line.itemId?._id || line.itemId || "";
-          const itemIdStr = String(rawItemId);
-          const masterItem = itemMapMaster.get(itemIdStr) || line.itemId;
-          const code = masterItem?.code || line.itemCode || line.code || "N/A";
-          const itemName = masterItem?.name || line.description || line.itemName || "Unknown Item";
-          const mainCat = String(masterItem?.mainCategoryId || masterItem?.category || line.mainCategoryId || "");
-          const subCat = String(masterItem?.subCategoryId || line.subCategoryId || "");
-
-          // Item filter
-          if (selectedItem !== "All" && itemIdStr !== selectedItem && code !== selectedItem) return;
-
-          // Item Category filter (checks both main category and subcategory)
-          if (matchingCategoryIds && !matchingCategoryIds.has(mainCat) && !matchingCategoryIds.has(subCat)) return;
-
-          if (!itemMap[code]) {
-            itemMap[code] = {
-              id: code,
-              itemCode: code,
-              itemName,
-              categoryName: masterItem?.categoryName || "",
-              qtySold: 0,
-              revenue: 0,
-              cost: 0
-            };
-          }
-
-          let qty = (Number(line.cartons) || Number(line.qty) || 0) * factor;
-          const rev = (Number(line.netAmount) || (Number(line.qty || 0) * Number(line.rate || 0)) || 0) * factor;
-          const pRate = Number(masterItem?.purchaseRate ?? line.purchaseRate ?? line.cost ?? 0);
-          const costAmt = pRate * (Number(line.cartons) || Number(line.qty) || 0) * factor;
-
-          itemMap[code].qtySold += qty;
-          itemMap[code].revenue += rev;
-          itemMap[code].cost += costAmt;
-        });
-      });
-
-    return Object.values(itemMap).map((item: any) => {
-      const profit = item.revenue - item.cost;
-      return {
-        ...item,
-        profit,
-        margin: item.revenue > 0 ? (profit / item.revenue * 100).toFixed(2) + "%" : "0.00%"
-      };
-    }).sort((a: any, b: any) => b.profit - a.profit);
-  }, [rawSales, fromDate, toDate, selectedCustomer, selectedCustomerCategory, selectedItem, customerMap, itemMapMaster, matchingCategoryIds]);
-
-  const totalRev = data.reduce((s, i) => s + i.revenue, 0);
-  const totalCost = data.reduce((s, i) => s + i.cost, 0);
-  const totalProfit = totalRev - totalCost;
+  const data = calculationResult.items;
+  const totalRev = calculationResult.summary.totalRevenue;
+  const totalCost = calculationResult.summary.totalCost;
+  const totalProfit = calculationResult.summary.grossProfit;
 
   const stats = [
     { title: "Total Revenue", value: `Rs. ${totalRev.toLocaleString()}`, icon: TrendingUp, iconColor: "text-emerald-600", iconBg: "bg-emerald-50" },
@@ -309,6 +256,7 @@ export default function ItemProfitLossReportPage() {
       stats={stats}
       filters={Filters}
       actions={[
+        { label: "Refresh", onClick: fetchFilterData, icon: RefreshCw, variant: "danger" },
         { label: "Print P&L", onClick: printPage, icon: Printer },
         { label: "Export Excel", onClick: () => exportToExcel(data, "ItemProfitLoss.xlsx"), icon: FileSpreadsheet },
       ]}

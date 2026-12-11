@@ -57,13 +57,16 @@ export default function ReportLayout({ title, subtitle, filters, children }: Rep
           {/* Filters Bar */}
           <div className="mt-8 p-6 bg-slate-50 dark:bg-slate-800/50 rounded-[2rem] border border-slate-100 dark:border-slate-800 flex flex-wrap items-end gap-6 shadow-inner">
             {filters}
-            <div className="flex-1 min-w-[300px] relative">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={18} />
-              <input 
-                type="text" 
-                placeholder="Search by account code or name..." 
-                className="w-full pl-12 pr-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-bold focus:ring-4 focus:ring-maroon-800/5 focus:border-maroon-800 transition-all"
-              />
+            <div className="flex-1 min-w-[300px] space-y-1">
+              <label className="text-[9px] font-black text-slate-400 dark:text-[#94A3B8] uppercase tracking-widest block">🔍 Search Account</label>
+              <div className="relative">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={18} />
+                <input 
+                  type="text" 
+                  placeholder="Search by account code or name..." 
+                  className="w-full pl-12 pr-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-bold focus:ring-4 focus:ring-maroon-800/5 focus:border-maroon-800 transition-all"
+                />
+              </div>
             </div>
             <div className="flex items-center space-x-2 px-4 py-3">
               <input type="checkbox" id="zero-bal" className="w-4 h-4 rounded border-slate-300 text-maroon-800 focus:ring-maroon-800" />

@@ -191,10 +191,15 @@ export default function BankPaymentForm({ onClose }: BankPaymentFormProps) {
             )}
 
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Bank Account *</label>
+              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Account (Bank / Cash) *</label>
               <select value={formData.bankAccountId} onChange={(e) => setFormData({...formData, bankAccountId: e.target.value})} className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-bold focus:ring-4 focus:ring-maroon-800/5 transition-all outline-none">
-                <option value="">Select bank account...</option>
-                {banks.map(b => <option key={b._id} value={b._id}>{b.name} - {b.accountNo} (Rs.{b.balance.toLocaleString()})</option>)}
+                <option value="">Select Account (Bank / Cash)...</option>
+                <optgroup label="🏦 Bank & Digital Accounts">
+                  {banks.map(b => <option key={b._id || b.id} value={b._id || b.id}>🏦 {b.name} - {b.accountNo} (Rs.{(b.balance || 0).toLocaleString()})</option>)}
+                </optgroup>
+                <optgroup label="💵 Cash in Hand">
+                  <option value="cash">💵 Cash in Hand (Counter Cash)</option>
+                </optgroup>
               </select>
             </div>
             <div className="space-y-1.5 flex gap-4">

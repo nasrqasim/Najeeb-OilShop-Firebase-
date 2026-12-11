@@ -103,9 +103,16 @@ export default function ReceivablesPage() {
       const isReturn = ["sale_return", "non_tax_sale_return", "pos_return"].includes(inv.type);
       const total = Number(inv.totalAmount) || 0;
 
-      const isCredit = (inv.paymentMethod || "").toLowerCase() === "credit" || inv.isCreditBill;
-      const amtRecv = Number(inv.amountReceived) || 0;
-      const inInvoicePaid = isCredit ? Math.min(total, amtRecv) : total;
+      const isCredit = (inv.paymentMethod || "").toLowerCase() === "credit" || inv.isCreditBill || inv.isOnCredit || String(inv.paymentTerms || "").toLowerCase().includes("credit");
+      const amtRecv = Number(inv.amountReceived) || Number(inv.amountPaid) || 0;
+      const pLabel = String(inv.partyName || inv.customerName || (typeof inv.partyId === "object" ? inv.partyId?.companyName || inv.partyId?.name : "") || "").toLowerCase();
+      const isWalkInInv = !inv.partyId || pLabel.includes("walk-in") || pLabel.includes("walking") || pLabel.includes("walk in");
+      const computedUnpaid = Number(inv.balance ?? Math.max(0, total - amtRecv)) > 0;
+      const inInvoicePaid = isWalkInInv
+        ? total
+        : isCredit || (amtRecv > 0 && amtRecv < total) || (amtRecv === 0 && inv.status !== "paid" && computedUnpaid)
+          ? Math.min(total, amtRecv)
+          : total;
 
       if (invDate.getTime() < start.getTime()) {
         if (isSale) {
@@ -167,11 +174,18 @@ export default function ReceivablesPage() {
   const rows = useMemo(() => {
     const now = new Date();
     
-    const customerList = [...customers];
-    const knownCustIds = new Set(customers.map((c: any) => String(c._id || c.id)));
+    const customerList = customers.filter((c: any) => {
+      const n = (c.name || c.companyName || "").toLowerCase();
+      return !n.includes("walk-in") && !n.includes("walking") && !n.includes("walk in");
+    });
+    const knownCustIds = new Set(customerList.map((c: any) => String(c._id || c.id)));
     invoices.forEach((inv: any) => {
       const pId = inv.partyId?._id || inv.partyId;
       const pName = inv.partyId?.companyName || inv.partyId?.name || inv.partyName || inv.customerName || inv.customer || "Walk-in Customer";
+      const pNameLower = pName.toLowerCase();
+      if (pNameLower.includes("walk-in") || pNameLower.includes("walking") || pNameLower.includes("walk in")) {
+        return; // Exclude walk-in cash sales from receivables
+      }
       const key = pId ? String(pId) : `synthetic_${pName}`;
       if (!knownCustIds.has(key)) {
         knownCustIds.add(key);
@@ -199,7 +213,8 @@ export default function ReceivablesPage() {
       const unpaidInvoices: any[] = [];
 
       invoices.forEach(inv => {
-        if (inv.partyId?._id === cust._id || inv.partyId === cust._id) {
+        if (inv.status === "cancelled" || inv.status === "Cancelled") return;
+        if (matchesEntity(inv.partyId || inv.customerId || inv.party, String(cust._id || cust.id || ""), cust.companyName || cust.name)) {
           const invDate = new Date(inv.date || inv.createdAt);
           const isSale = ["sale", "non_tax_sale", "pos", "challan"].includes(inv.type);
           const isReturn = ["sale_return", "non_tax_sale_return"].includes(inv.type);
@@ -218,10 +233,16 @@ export default function ReceivablesPage() {
           }
 
           if (invDate.getTime() < dateRange.start.getTime()) {
-            if (isSale) beforeSales += inv.totalAmount || 0;
+            if (isSale) {
+              beforeSales += inv.totalAmount || 0;
+              beforeReceipts += Number(inv.amountReceived) || 0;
+            }
             if (isReturn) beforeReceipts += inv.totalAmount || 0;
           } else if (invDate.getTime() <= dateRange.end.getTime()) {
-            if (isSale) periodSales += inv.totalAmount || 0;
+            if (isSale) {
+              periodSales += inv.totalAmount || 0;
+              periodReceipts += Number(inv.amountReceived) || 0;
+            }
             if (isReturn) periodReceipts += inv.totalAmount || 0;
           }
         }
@@ -436,7 +457,7 @@ export default function ReceivablesPage() {
 
           {/* Search bar */}
           <div className="space-y-1.5">
-            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Search Customer</label>
+            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">👥 Search Customer</label>
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
               <input 

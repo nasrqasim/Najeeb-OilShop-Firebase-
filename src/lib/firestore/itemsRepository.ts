@@ -1,77 +1,48 @@
-import { db, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, querySnapToData, snapToData } from "./firestore";
+import {
+  getDocuments,
+  createDocument,
+  updateDocument,
+  deleteDocument,
+} from "./genericRepository";
 
 const ITEMS_COLLECTION = "items";
 const CATS_COLLECTION = "categories";
 
 export async function getAllItems() {
-  const colRef = collection(db, ITEMS_COLLECTION);
-  const snap = await getDocs(colRef);
-  return querySnapToData(snap);
+  return getDocuments(ITEMS_COLLECTION);
 }
 
 export async function getItemById(id: string) {
-  const docRef = doc(db, ITEMS_COLLECTION, id);
-  const snap = await getDoc(docRef);
-  return snapToData(snap);
+  const all = await getDocuments(ITEMS_COLLECTION);
+  return all.find((i: any) => String(i._id || i.id) === String(id)) || null;
 }
 
 export async function getItemByCode(code: string) {
-  const colRef = collection(db, ITEMS_COLLECTION);
-  const q = query(colRef, where("code", "==", code));
-  const snap = await getDocs(q);
-  const list = querySnapToData(snap);
-  return list[0] || null;
+  const all = await getDocuments(ITEMS_COLLECTION);
+  return all.find((i: any) => i.code === code) || null;
 }
 
 export async function createItem(data: any) {
-  const id = data._id || data.id || doc(collection(db, ITEMS_COLLECTION)).id;
-  const docRef = doc(db, ITEMS_COLLECTION, String(id));
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.createdAt = payload.createdAt || new Date().toISOString();
-  payload.updatedAt = new Date().toISOString();
-  await setDoc(docRef, payload, { merge: true });
-  return { _id: id, id, ...payload };
+  return createDocument(ITEMS_COLLECTION, data);
 }
 
 export async function updateItem(id: string, data: any) {
-  const docRef = doc(db, ITEMS_COLLECTION, id);
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.updatedAt = new Date().toISOString();
-  await updateDoc(docRef, payload);
-  return getItemById(id);
+  return updateDocument(ITEMS_COLLECTION, id, data);
 }
 
 export async function deleteItem(id: string) {
-  const docRef = doc(db, ITEMS_COLLECTION, id);
-  await deleteDoc(docRef);
-  return { success: true, id };
+  return deleteDocument(ITEMS_COLLECTION, id);
 }
 
-// Category Repository functions
 export async function getAllCategories() {
-  const colRef = collection(db, CATS_COLLECTION);
-  const snap = await getDocs(colRef);
-  return querySnapToData(snap);
+  return getDocuments(CATS_COLLECTION);
 }
 
 export async function getCategoryById(id: string) {
-  const docRef = doc(db, CATS_COLLECTION, id);
-  const snap = await getDoc(docRef);
-  return snapToData(snap);
+  const all = await getDocuments(CATS_COLLECTION);
+  return all.find((c: any) => String(c._id || c.id) === String(id)) || null;
 }
 
 export async function createCategory(data: any) {
-  const id = data._id || data.id || doc(collection(db, CATS_COLLECTION)).id;
-  const docRef = doc(db, CATS_COLLECTION, String(id));
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.createdAt = payload.createdAt || new Date().toISOString();
-  payload.updatedAt = new Date().toISOString();
-  await setDoc(docRef, payload, { merge: true });
-  return { _id: id, id, ...payload };
+  return createDocument(CATS_COLLECTION, data);
 }

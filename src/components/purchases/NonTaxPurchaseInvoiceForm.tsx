@@ -33,8 +33,12 @@ import {
   Calendar,
   FileText,
   Link2,
+  Percent,
   Building,
-  MapPin
+  MapPin,
+  CreditCard,
+  Building2,
+  Coins
 } from "lucide-react";
 
 interface NonTaxPurchaseInvoiceFormProps {
@@ -83,25 +87,28 @@ export default function NonTaxPurchaseInvoiceForm({ onClose, onSave, initialData
 
   const [availableItems, setAvailableItems] = useState<any[]>([]);
   const [vendors, setVendors] = useState<any[]>([]);
+  const [banks, setBanks] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
   const [locations, setLocations] = useState<any[]>([]);
 
   const fetchData = async () => {
     try {
-      const [itemsRes, partiesRes, employeesRes, jobsRes, locationsRes] = await Promise.all([
+      const [itemsRes, partiesRes, employeesRes, jobsRes, locationsRes, banksRes] = await Promise.all([
         fetch("/api/items"),
         fetch("/api/parties"),
         fetch("/api/employees"),
         fetch("/api/jobs"),
-        fetch("/api/locations")
+        fetch("/api/locations"),
+        fetch("/api/banks")
       ]);
-      const [itemsJson, partiesJson, employeesJson, jobsJson, locationsJson] = await Promise.all([
+      const [itemsJson, partiesJson, employeesJson, jobsJson, locationsJson, banksJson] = await Promise.all([
         itemsRes.json(),
         partiesRes.json(),
         employeesRes.json(),
         jobsRes.json(),
-        locationsRes.json()
+        locationsRes.json(),
+        banksRes.json()
       ]);
       
       if (itemsJson.ok) setAvailableItems(itemsJson.data);
@@ -109,6 +116,7 @@ export default function NonTaxPurchaseInvoiceForm({ onClose, onSave, initialData
       if (employeesJson.ok) setEmployees(employeesJson.data);
       if (jobsJson.ok) setJobs(jobsJson.data);
       if (locationsJson.ok) setLocations(locationsJson.data);
+      if (banksJson.ok && Array.isArray(banksJson.data)) setBanks(banksJson.data);
     } catch (e) { console.error(e); }
   };
 
@@ -176,10 +184,15 @@ export default function NonTaxPurchaseInvoiceForm({ onClose, onSave, initialData
     }));
   };
 
+  const [bottomDiscount, setBottomDiscount] = useState<number>(
+    Number(initialData?.additionalDiscount || initialData?.bottomDiscount || 0)
+  );
+
   const subTotal = items.reduce((sum, i) => sum + ((i.cartons || 0) * (i.unitPrice || 0)), 0);
-  const totalDiscount = items.reduce((sum, i) => sum + (((i.cartons || 0) * (i.unitPrice || 0)) * (i.discPercent || 0) / 100), 0);
-  const totalPKR = subTotal - totalDiscount;
-  const balanceAfterPayment = totalPKR - formData.amountPaid;
+  const lineDiscount = items.reduce((sum, i) => sum + (((i.cartons || 0) * (i.unitPrice || 0)) * (i.discPercent || 0) / 100), 0);
+  const totalDiscount = lineDiscount + Number(bottomDiscount || 0);
+  const totalPKR = Math.max(0, subTotal - totalDiscount);
+  const balanceAfterPayment = Math.max(0, totalPKR - formData.amountPaid);
 
   const handleSave = async (status: "Draft" | "Posted") => {
     const lines = await buildPersistedLines(items, availableItems);
@@ -211,8 +224,13 @@ export default function NonTaxPurchaseInvoiceForm({ onClose, onSave, initialData
       totalAmount: totalPKR || subTotal - totalDiscount,
       balance: (totalPKR || subTotal - totalDiscount) - formData.amountPaid,
       amountReceived: formData.amountPaid,
+      amountPaid: formData.amountPaid,
       paymentMethod: formData.paymentMethod,
       paymentAccountId: formData.paymentAccountId || null,
+      bankId: (formData.paymentMethod === "Bank" && formData.paymentAccountId !== "cash") ? formData.paymentAccountId : null,
+      bankName: (formData.paymentMethod === "Bank" && formData.paymentAccountId !== "cash")
+        ? (banks.find(b => String(b._id || b.id) === String(formData.paymentAccountId))?.name || "Bank")
+        : "",
       status: balanceAfterPayment <= 0 && status === "Posted" ? "paid" : status.toLowerCase(),
       employeeId: formData.employeeId || null,
       jobId: formData.jobId || null,
@@ -220,6 +238,7 @@ export default function NonTaxPurchaseInvoiceForm({ onClose, onSave, initialData
       lines,
       subTotal,
       discountAmount: totalDiscount,
+      additionalDiscount: Number(bottomDiscount) || 0,
       notes: formData.notes,
     };
 
@@ -464,8 +483,31 @@ export default function NonTaxPurchaseInvoiceForm({ onClose, onSave, initialData
                 <span className="font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-[10px]">Subtotal</span>
                 <span className="font-bold text-slate-900 dark:text-white">{subTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
               </div>
+              {lineDiscount > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-[10px]">Line Discount</span>
+                  <span className="font-bold text-rose-600">-{lineDiscount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-center text-sm bg-rose-50/60 dark:bg-rose-950/20 p-2.5 rounded-xl border border-rose-100 dark:border-rose-900/40">
+                <div className="flex items-center gap-1.5 font-black text-rose-700 dark:text-rose-400 uppercase tracking-widest text-[10px]">
+                  <Percent size={14} className="text-rose-600" />
+                  <span>Bottom Discount</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className="text-xs text-rose-600 font-bold">-Rs.</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bottomDiscount || ""}
+                    onChange={e => setBottomDiscount(Math.max(0, Number(e.target.value) || 0))}
+                    placeholder="0.00"
+                    className="w-28 px-2 py-1 text-right font-black text-rose-700 dark:text-rose-300 bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-rose-500 shadow-sm"
+                  />
+                </div>
+              </div>
               <div className="flex justify-between text-sm">
-                <span className="font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-[10px]">Discount</span>
+                <span className="font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-[10px]">Total Discount</span>
                 <span className="font-bold text-rose-600">-{totalDiscount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
               </div>
               <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex justify-between items-center">
@@ -476,37 +518,164 @@ export default function NonTaxPurchaseInvoiceForm({ onClose, onSave, initialData
           </div>
         </section>
 
-        {/* Section 3: Payment Details */}
-        <section className="bg-white dark:bg-slate-900 rounded-[2.5rem] p-8 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
+        {/* Section 3: Payment Channel & Vendor Khata */}
+        <section className="bg-white dark:bg-slate-900 rounded-[2.5rem] p-8 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden space-y-6">
           <div className="absolute top-0 left-0 w-2 h-full bg-emerald-600" />
-          <div className="flex items-center space-x-2 mb-8">
-            <h2 className="text-sm font-black text-slate-400 dark:text-slate-500 uppercase tracking-[0.2em]">Payment Information</h2>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center space-x-2">
+              <Wallet size={20} className="text-emerald-600 dark:text-emerald-400" />
+              <h2 className="text-sm font-black text-slate-700 dark:text-white uppercase tracking-[0.2em]">
+                Payment Channel &amp; Vendor Khata (طریقہ ادائیگی و ادھار کھاتہ)
+              </h2>
+            </div>
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+              {formData.paymentMethod === "Cash" ? "Cash Purchase (نقد)" : formData.paymentMethod === "Bank" ? "Bank / Digital (بینک)" : "Vendor Khata (ادھار کھاتہ)"}
+            </span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-            <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Payment Method</label>
-              <select value={formData.paymentMethod} onChange={(e) => setFormData({...formData, paymentMethod: e.target.value})} className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-black focus:border-maroon-800 transition-all outline-none">
-                <option value="Cash">Cash</option>
-                <option value="Bank">Bank</option>
-                <option value="Credit">Credit (On Account)</option>
+
+          {/* 3 Payment Mode Buttons */}
+          <div>
+            <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-2.5">
+              Select Payment Mode (ادائیگی کا طریقہ منتخب کریں)
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() => setFormData(prev => ({
+                  ...prev,
+                  paymentMethod: "Cash",
+                  paymentAccountId: "cash",
+                  amountPaid: totalPKR
+                }))}
+                className={`flex items-center justify-center gap-2 p-3.5 rounded-2xl border font-bold text-sm transition-all cursor-pointer ${
+                  formData.paymentMethod === "Cash"
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-md ring-2 ring-emerald-500/30"
+                    : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                }`}
+              >
+                <Coins size={18} />
+                <span>Cash (نقد ادا کیا)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const firstBankId = banks.length > 0 ? String(banks[0]._id || banks[0].id) : "bank";
+                  setFormData(prev => ({
+                    ...prev,
+                    paymentMethod: "Bank",
+                    paymentAccountId: firstBankId,
+                    amountPaid: totalPKR
+                  }));
+                }}
+                className={`flex items-center justify-center gap-2 p-3.5 rounded-2xl border font-bold text-sm transition-all cursor-pointer ${
+                  formData.paymentMethod === "Bank"
+                    ? "bg-blue-600 text-white border-blue-600 shadow-md ring-2 ring-blue-500/30"
+                    : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                }`}
+              >
+                <Building2 size={18} />
+                <span>Bank / Digital (بینک ادائیگی)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFormData(prev => ({
+                  ...prev,
+                  paymentMethod: "Credit",
+                  paymentAccountId: "credit",
+                  amountPaid: 0
+                }))}
+                className={`flex items-center justify-center gap-2 p-3.5 rounded-2xl border font-bold text-sm transition-all cursor-pointer ${
+                  formData.paymentMethod === "Credit"
+                    ? "bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-500/30"
+                    : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                }`}
+              >
+                <CreditCard size={18} />
+                <span>Credit / Vendor Khata (ادھار کھاتہ)</span>
+              </button>
+            </div>
+          </div>
+
+          {/* If Bank Selected: Choose Bank Dropdown */}
+          {formData.paymentMethod === "Bank" && (
+            <div className="p-4 bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/40 rounded-2xl space-y-2">
+              <label className="text-[10px] font-black text-blue-700 dark:text-blue-400 uppercase tracking-widest flex items-center gap-1.5">
+                <Building2 size={14} />
+                <span>Select Bank Account (بینک اکاؤنٹ منتخب کریں)</span>
+              </label>
+              <select
+                value={formData.paymentAccountId}
+                onChange={e => setFormData(prev => ({ ...prev, paymentAccountId: e.target.value }))}
+                className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-blue-300 dark:border-blue-800 rounded-xl text-sm font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {banks.map((b: any) => (
+                  <option key={b._id || b.id} value={b._id || b.id}>
+                    🏦 {b.name} {b.accountNo ? `(${b.accountNo})` : ""} - Current Bal: Rs. {Number(b.balance || 0).toLocaleString()}
+                  </option>
+                ))}
+                {banks.length === 0 && (
+                  <option value="bank">Default Bank Account</option>
+                )}
               </select>
             </div>
+          )}
+
+          {/* Amount Paid & Balance Tracking */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Amount Paid</label>
-              <input type="number" value={formData.amountPaid} onChange={(e) => setFormData({...formData, amountPaid: parseFloat(e.target.value) || 0})} className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-black focus:border-maroon-800 transition-all outline-none" />
+              <div className="flex items-center justify-between">
+                <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+                  Amount Paid (ادا کردہ رقم)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setFormData(prev => ({ ...prev, amountPaid: totalPKR }))}
+                  className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Pay Full (مکمل ادا کریں)
+                </button>
+              </div>
+              <div className="relative">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">Rs.</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={formData.amountPaid}
+                  onChange={e => setFormData({ ...formData, amountPaid: Number(e.target.value) || 0 })}
+                  className="w-full pl-10 pr-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-black text-slate-900 dark:text-white focus:border-emerald-500 outline-none"
+                />
+              </div>
             </div>
+
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Payment Account</label>
-              <select value={formData.paymentAccountId} onChange={(e) => setFormData({...formData, paymentAccountId: e.target.value})} className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-bold focus:border-maroon-800 transition-all outline-none">
-                <option value="">-- Select Account --</option>
-                <option value="cash">Cash in Hand</option>
-                <option value="bank">Bank Al Habib</option>
-              </select>
+              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+                Payment Status
+              </label>
+              <div className={`w-full px-4 py-3 rounded-2xl text-sm font-black border flex items-center gap-2 ${
+                balanceAfterPayment <= 0
+                  ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800"
+                  : formData.amountPaid > 0
+                  ? "bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800"
+                  : "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800"
+              }`}>
+                <CheckCircle2 size={16} />
+                <span>{balanceAfterPayment <= 0 ? "Fully Paid (مکمل ادا شدہ)" : formData.amountPaid > 0 ? "Partially Paid (جزوی ادائیگی)" : "Unpaid / Credit (مکمل ادھار)"}</span>
+              </div>
             </div>
+
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Remaining Balance</label>
-              <div className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 rounded-2xl text-sm font-black text-maroon-800">
-                {balanceAfterPayment.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+                Remaining Balance (ادھار کھاتہ باقی)
+              </label>
+              <div className={`w-full px-4 py-3 rounded-2xl text-sm font-black ${
+                balanceAfterPayment > 0
+                  ? "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800"
+                  : "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800"
+              }`}>
+                Rs. {balanceAfterPayment.toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </div>
             </div>
           </div>

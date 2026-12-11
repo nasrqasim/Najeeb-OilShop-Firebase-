@@ -8,7 +8,7 @@ import {
   resolveCatalogItem,
 } from "@/lib/itemUnits";
 import {
-  Plus, Trash2, Save, ArrowLeft, X, CheckCircle2, Wallet
+  Plus, Trash2, Save, ArrowLeft, X, CheckCircle2, Wallet, Percent, CreditCard, Building2, Coins
 } from "lucide-react";
 
 interface PIItem {
@@ -100,16 +100,20 @@ export default function PurchaseInvoiceForm({ onClose, onSave, initialData }: Pu
     dueDate: initialData?.dueDate ? new Date(initialData.dueDate).toISOString().split("T")[0] : "",
     paymentTerms: initialData?.paymentTerms || "",
     paymentMethod: initialData?.paymentMethod || "Cash",
+    paymentAccountId: initialData?.paymentAccountId || (initialData?.bankId ? String(initialData.bankId) : "cash"),
+    bankId: initialData?.bankId || "",
+    bankName: initialData?.bankName || "",
     currency: initialData?.currency || "PKR",
     employeeId: initialData?.employeeId?._id || initialData?.employeeId || "",
     jobId: initialData?.jobId?._id || initialData?.jobId || "",
     locationId: initialData?.locationId?._id || initialData?.locationId || "",
-    amountPaid: initialData?.amountReceived || 0,
+    amountPaid: initialData?.amountPaid ?? (initialData?.amountReceived ?? 0),
     notes: initialData?.notes || "",
   });
 
   const [availableItems, setAvailableItems] = useState<any[]>([]);
   const [vendors, setVendors] = useState<any[]>([]);
+  const [banks, setBanks] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
   const [locations, setLocations] = useState<any[]>([]);
@@ -118,18 +122,20 @@ export default function PurchaseInvoiceForm({ onClose, onSave, initialData }: Pu
   useEffect(() => {
     const fetchAll = async () => {
       try {
-        const [ir, pr, er, jr, lr] = await Promise.all([
+        const [ir, pr, er, jr, lr, br] = await Promise.all([
           fetch("/api/items"), fetch("/api/parties"),
           fetch("/api/employees"), fetch("/api/jobs"), fetch("/api/locations"),
+          fetch("/api/banks"),
         ]);
-        const [ij, pj, ej, jj, lj] = await Promise.all([
-          ir.json(), pr.json(), er.json(), jr.json(), lr.json(),
+        const [ij, pj, ej, jj, lj, bj] = await Promise.all([
+          ir.json(), pr.json(), er.json(), jr.json(), lr.json(), br.json(),
         ]);
         if (ij.ok) setAvailableItems(ij.data);
         if (pj.ok) setVendors(pj.data.filter((p: any) => p.type === "Vendor"));
         if (ej.ok) setEmployees(ej.data);
         if (jj.ok) setJobs(jj.data);
         if (lj.ok) setLocations(lj.data);
+        if (bj.ok && Array.isArray(bj.data)) setBanks(bj.data);
       } catch (e) { console.error(e); }
     };
     fetchAll();
@@ -163,12 +169,17 @@ export default function PurchaseInvoiceForm({ onClose, onSave, initialData }: Pu
     }));
   }, [availableItems]);
 
+  const [bottomDiscount, setBottomDiscount] = useState<number>(
+    Number(initialData?.additionalDiscount || initialData?.bottomDiscount || 0)
+  );
+
   // Totals
   const subTotal = items.reduce((s, i) => s + i.grossAmount, 0);
-  const totalDiscount = items.reduce((s, i) => s + i.discountAmount, 0);
+  const lineDiscount = items.reduce((s, i) => s + i.discountAmount, 0);
+  const totalDiscount = lineDiscount + Number(bottomDiscount || 0);
   const totalTax = items.reduce((s, i) => s + (i.taxAmount || 0), 0);
-  const totalPKR = subTotal - totalDiscount + totalTax;
-  const balance = totalPKR - Number(formData.amountPaid);
+  const totalPKR = Math.max(0, subTotal - totalDiscount + totalTax);
+  const balance = totalPKR - Number(formData.amountPaid || 0);
 
   const handleSave = async (status: "Draft" | "Posted") => {
     if (!formData.vendorId) { alert("Please select a vendor."); return; }
@@ -193,10 +204,16 @@ export default function PurchaseInvoiceForm({ onClose, onSave, initialData }: Pu
         dueDate: formData.dueDate || undefined,
         paymentTerms: formData.paymentTerms,
         paymentMethod: formData.paymentMethod,
+        paymentAccountId: formData.paymentAccountId,
+        bankId: (formData.paymentMethod === "Bank" && formData.paymentAccountId !== "cash") ? formData.paymentAccountId : null,
+        bankName: (formData.paymentMethod === "Bank" && formData.paymentAccountId !== "cash")
+          ? (banks.find(b => String(b._id || b.id) === String(formData.paymentAccountId))?.name || "Bank")
+          : "",
         employeeId: formData.employeeId || null,
         jobId: formData.jobId || null,
         locationId: formData.locationId || null,
         amountReceived: Number(formData.amountPaid) || 0,
+        amountPaid: Number(formData.amountPaid) || 0,
         notes: formData.notes,
         lines: items.filter(i => i.itemId || i.description).map(i => ({
           itemId: i.itemId || null,
@@ -212,6 +229,7 @@ export default function PurchaseInvoiceForm({ onClose, onSave, initialData }: Pu
         })),
         subTotal,
         discountAmount: totalDiscount,
+        additionalDiscount: Number(bottomDiscount) || 0,
         taxAmount: totalTax,
         totalAmount: totalPKR,
         balance,
@@ -480,13 +498,36 @@ export default function PurchaseInvoiceForm({ onClose, onSave, initialData }: Pu
                 <span className="font-bold text-slate-400 uppercase tracking-widest text-[10px]">Subtotal (Gross)</span>
                 <span className="font-bold text-slate-900">{fmt(subTotal)}</span>
               </div>
+              {lineDiscount > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="font-bold text-slate-400 uppercase tracking-widest text-[10px]">Line Discount</span>
+                  <span className="font-bold text-rose-600">-{fmt(lineDiscount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-center text-sm bg-rose-50/60 dark:bg-rose-950/20 p-2.5 rounded-xl border border-rose-100 dark:border-rose-900/40">
+                <div className="flex items-center gap-1.5 font-black text-rose-700 dark:text-rose-400 uppercase tracking-widest text-[10px]">
+                  <Percent size={14} className="text-rose-600" />
+                  <span>Bottom Discount</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className="text-xs text-rose-600 font-bold">-Rs.</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bottomDiscount || ""}
+                    onChange={e => setBottomDiscount(Math.max(0, Number(e.target.value) || 0))}
+                    placeholder="0.00"
+                    className="w-28 px-2 py-1 text-right font-black text-rose-700 dark:text-rose-300 bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-rose-500 shadow-sm"
+                  />
+                </div>
+              </div>
               <div className="flex justify-between text-sm">
                 <span className="font-bold text-slate-400 uppercase tracking-widest text-[10px]">Total Discount</span>
                 <span className="font-bold text-rose-600">-{fmt(totalDiscount)}</span>
               </div>
               <div className="flex justify-between text-sm">
                 <span className="font-bold text-slate-400 uppercase tracking-widest text-[10px]">Tax</span>
-                <span className="font-bold text-slate-900">+{fmt(totalTax)}</span>
+                <span className="font-bold text-slate-900">{fmt(totalTax)}</span>
               </div>
               <div className="pt-4 border-t border-slate-200 flex justify-between items-center">
                 <span className="text-xs font-black text-maroon-800 uppercase tracking-widest">Invoice Total (PKR)</span>
@@ -496,40 +537,165 @@ export default function PurchaseInvoiceForm({ onClose, onSave, initialData }: Pu
           </div>
         </section>
 
-        {/* Payment */}
+        {/* Payment Channel & Vendor Khata */}
         <section className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-          <div className="p-6 border-b border-slate-100 bg-emerald-50/30 flex items-center gap-3">
-            <Wallet size={20} className="text-emerald-600" />
-            <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest">Payment Information</h3>
+          <div className="p-6 border-b border-slate-100 dark:border-slate-800 bg-emerald-50/40 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Wallet size={20} className="text-emerald-600 dark:text-emerald-400" />
+              <h3 className="text-xs font-black text-slate-700 dark:text-white uppercase tracking-widest">
+                Payment Channel &amp; Vendor Khata (طریقہ ادائیگی و ادھار کھاتہ)
+              </h3>
+            </div>
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+              {formData.paymentMethod === "Cash" ? "Cash Purchase (نقد)" : formData.paymentMethod === "Bank" ? "Bank / Digital (بینک)" : "Vendor Khata (ادھار کھاتہ)"}
+            </span>
           </div>
-          <div className="p-8 grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Payment Method</label>
-              <select
-                value={formData.paymentMethod}
-                onChange={e => setFormData({ ...formData, paymentMethod: e.target.value })}
-                className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-black focus:border-emerald-500 outline-none"
-              >
-                <option value="Cash">Cash</option>
-                <option value="Bank">Bank</option>
-                <option value="Credit">Credit (On Account)</option>
-              </select>
+
+          <div className="p-8 space-y-6">
+            {/* 3 Payment Mode Buttons */}
+            <div>
+              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-2.5">
+                Select Payment Mode (ادائیگی کا طریقہ منتخب کریں)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setFormData(prev => ({
+                    ...prev,
+                    paymentMethod: "Cash",
+                    paymentAccountId: "cash",
+                    amountPaid: totalPKR
+                  }))}
+                  className={`flex items-center justify-center gap-2 p-3.5 rounded-2xl border font-bold text-sm transition-all cursor-pointer ${
+                    formData.paymentMethod === "Cash"
+                      ? "bg-emerald-600 text-white border-emerald-600 shadow-md ring-2 ring-emerald-500/30"
+                      : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                  }`}
+                >
+                  <Coins size={18} />
+                  <span>Cash (نقد ادا کیا)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstBankId = banks.length > 0 ? String(banks[0]._id || banks[0].id) : "bank";
+                    setFormData(prev => ({
+                      ...prev,
+                      paymentMethod: "Bank",
+                      paymentAccountId: firstBankId,
+                      amountPaid: totalPKR
+                    }));
+                  }}
+                  className={`flex items-center justify-center gap-2 p-3.5 rounded-2xl border font-bold text-sm transition-all cursor-pointer ${
+                    formData.paymentMethod === "Bank"
+                      ? "bg-blue-600 text-white border-blue-600 shadow-md ring-2 ring-blue-500/30"
+                      : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                  }`}
+                >
+                  <Building2 size={18} />
+                  <span>Bank / Digital (بینک ادائیگی)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFormData(prev => ({
+                    ...prev,
+                    paymentMethod: "Credit",
+                    paymentAccountId: "credit",
+                    amountPaid: 0
+                  }))}
+                  className={`flex items-center justify-center gap-2 p-3.5 rounded-2xl border font-bold text-sm transition-all cursor-pointer ${
+                    formData.paymentMethod === "Credit"
+                      ? "bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-500/30"
+                      : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                  }`}
+                >
+                  <CreditCard size={18} />
+                  <span>Credit / Vendor Khata (ادھار کھاتہ)</span>
+                </button>
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Amount Paid</label>
-              <input
-                type="number"
-                min={0}
-                step="any"
-                value={formData.amountPaid}
-                onChange={e => setFormData({ ...formData, amountPaid: Number(e.target.value) || 0 })}
-                className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-black focus:border-emerald-500 outline-none"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Balance Due</label>
-              <div className={`w-full px-4 py-3 rounded-xl text-sm font-black ${balance > 0 ? "bg-rose-50 text-rose-600 border border-rose-200" : "bg-emerald-50 text-emerald-600 border border-emerald-200"}`}>
-                {fmt(balance)}
+
+            {/* If Bank Selected: Choose Bank Dropdown */}
+            {formData.paymentMethod === "Bank" && (
+              <div className="p-4 bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/40 rounded-2xl space-y-2">
+                <label className="text-[10px] font-black text-blue-700 dark:text-blue-400 uppercase tracking-widest flex items-center gap-1.5">
+                  <Building2 size={14} />
+                  <span>Select Bank Account (بینک اکاؤنٹ منتخب کریں)</span>
+                </label>
+                <select
+                  value={formData.paymentAccountId}
+                  onChange={e => setFormData(prev => ({ ...prev, paymentAccountId: e.target.value }))}
+                  className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-blue-300 dark:border-blue-800 rounded-xl text-sm font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {banks.map((b: any) => (
+                    <option key={b._id || b.id} value={b._id || b.id}>
+                      🏦 {b.name} {b.accountNo ? `(${b.accountNo})` : ""} - Current Bal: Rs. {Number(b.balance || 0).toLocaleString()}
+                    </option>
+                  ))}
+                  {banks.length === 0 && (
+                    <option value="bank">Default Bank Account</option>
+                  )}
+                </select>
+              </div>
+            )}
+
+            {/* Inputs: Amount Paid, Quick Fill, Balance Due */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+                    Amount Paid (ادا کردہ رقم)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setFormData(prev => ({ ...prev, amountPaid: totalPKR }))}
+                    className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    Pay Full (مکمل ادا کریں)
+                  </button>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">Rs.</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={formData.amountPaid}
+                    onChange={e => setFormData({ ...formData, amountPaid: Number(e.target.value) || 0 })}
+                    className="w-full pl-10 pr-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-black text-slate-900 dark:text-white focus:border-emerald-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+                  Payment Status
+                </label>
+                <div className={`w-full px-4 py-3 rounded-xl text-sm font-black border flex items-center gap-2 ${
+                  balance <= 0
+                    ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800"
+                    : formData.amountPaid > 0
+                    ? "bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800"
+                    : "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800"
+                }`}>
+                  <CheckCircle2 size={16} />
+                  <span>{balance <= 0 ? "Fully Paid (مکمل ادا شدہ)" : formData.amountPaid > 0 ? "Partially Paid (جزوی ادائیگی)" : "Unpaid / Credit (مکمل ادھار)"}</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+                  Remaining Balance (ادھار کھاتہ باقی)
+                </label>
+                <div className={`w-full px-4 py-3 rounded-xl text-sm font-black ${
+                  balance > 0
+                    ? "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800"
+                    : "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800"
+                }`}>
+                  Rs. {fmt(balance)}
+                </div>
               </div>
             </div>
           </div>

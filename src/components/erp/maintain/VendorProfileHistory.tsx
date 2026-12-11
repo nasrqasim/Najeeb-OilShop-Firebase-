@@ -25,6 +25,7 @@ export default function VendorProfileHistory({
   const [activeTab, setActiveTab] = useState<"purchases" | "payments" | "items" | "outstanding" | "ledger" | "analytics">("purchases");
   
   // Data State
+  const [currentVendor, setCurrentVendor] = useState<any>(vendor);
   const [purchases, setPurchases] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -84,20 +85,25 @@ export default function VendorProfileHistory({
   const fetchData = async () => {
     setIsLoading(true);
     try {
-      const [purchasesRes, cashRes, bankRes, cashReceiptsRes, bankReceiptsRes] = await Promise.all([
+      const [purchasesRes, cashRes, bankRes, cashReceiptsRes, bankReceiptsRes, partyRes] = await Promise.all([
         fetch("/api/purchases"),
         fetch("/api/cash-payments"),
         fetch("/api/bank-payments"),
         fetch("/api/cash-receipts"),
-        fetch("/api/bank-receipts")
+        fetch("/api/bank-receipts"),
+        fetch(`/api/parties/${vendor._id}`)
       ]);
-      const [purchasesJson, cashJson, bankJson, cashReceiptsJson, bankReceiptsJson] = await Promise.all([
+      const [purchasesJson, cashJson, bankJson, cashReceiptsJson, bankReceiptsJson, partyJson] = await Promise.all([
         purchasesRes.json(),
         cashRes.json(),
         bankRes.json(),
         cashReceiptsRes.json(),
-        bankReceiptsRes.json()
+        bankReceiptsRes.json(),
+        partyRes.json().catch(() => ({}))
       ]);
+      if (partyJson?.ok && partyJson.data) {
+        setCurrentVendor(partyJson.data);
+      }
 
       let vendorPurchases: any[] = [];
       let vendorPayments: any[] = [];
@@ -111,13 +117,25 @@ export default function VendorProfileHistory({
         );
       }
 
+      const seenVendorIds = new Set<string>();
+      const seenVendorVoucherKeys = new Set<string>();
+      const addUniqueVendorTx = (tx: any, side: "P" | "R", extra: Record<string, any>) => {
+        if (String(tx.status || "").toLowerCase() === "cancelled") return;
+        const id = String(tx._id || tx.id || "");
+        const vNo = String(tx.voucherNo || tx.receiptNumber || "").trim().toLowerCase();
+        if (id && seenVendorIds.has(`${side}:${id}`)) return;
+        if (vNo && vNo !== "auto-generated" && seenVendorVoucherKeys.has(`${side}:${vNo}`)) return;
+        if (id) seenVendorIds.add(`${side}:${id}`);
+        if (vNo && vNo !== "auto-generated") seenVendorVoucherKeys.add(`${side}:${vNo}`);
+        vendorPayments.push({ ...tx, ...extra });
+      };
+
       // 2. Process Cash Payments
-      if (cashJson.ok && cashJson.data) {
+      if (cashJson.ok && Array.isArray(cashJson.data)) {
         cashJson.data.forEach((p: any) => {
           const match = p.partyId?._id === vendor._id || p.partyId === vendor._id || p.vendor === vendor._id || p.vendor === vendor.name || p.vendor === vendor.companyName;
           if (match) {
-            vendorPayments.push({
-              ...p,
+            addUniqueVendorTx(p, "P", {
               method: "Cash",
               reference: p.reference || p.voucherNo,
               user: p.employeeId?.name || "Admin"
@@ -127,15 +145,13 @@ export default function VendorProfileHistory({
       }
 
       // 3. Process Bank Payments
-      if (bankJson.ok && bankJson.data) {
+      if (bankJson.ok && Array.isArray(bankJson.data)) {
         bankJson.data.forEach((p: any) => {
-          // bank-payments Aggregate joins with party and populates vendor string
-          const match = p.vendor === vendor.name || p.vendor === vendor.companyName || p.partyId === vendor._id;
+          const match = p.vendor === vendor.name || p.vendor === vendor.companyName || p.partyId === vendor._id || p.partyId?._id === vendor._id;
           if (match) {
-            vendorPayments.push({
-              ...p,
+            addUniqueVendorTx(p, "P", {
               method: "Bank",
-              reference: p.chequeNo || p.voucherNo,
+              reference: p.chequeNo || p.reference || p.voucherNo,
               user: "Admin"
             });
           }
@@ -143,30 +159,28 @@ export default function VendorProfileHistory({
       }
 
       // 4. Process Vendor Receipts (CashReceipts / BankReceipts for Vendor)
-      if (cashReceiptsJson.ok && cashReceiptsJson.data) {
+      if (cashReceiptsJson.ok && Array.isArray(cashReceiptsJson.data)) {
         cashReceiptsJson.data.forEach((r: any) => {
           const match = r.partyId?._id === vendor._id || r.partyId === vendor._id || r.party === vendor._id || r.party === vendor.name || r.party === vendor.companyName;
           if (match) {
-            vendorPayments.push({
-              ...r,
+            addUniqueVendorTx(r, "R", {
               method: "Cash Receipt",
               isVendorReceipt: true,
-              reference: r.reference || r.receiptNumber,
+              reference: r.reference || r.receiptNumber || r.voucherNo,
               voucherNo: r.receiptNumber || r.voucherNo,
               user: r.employeeId?.name || "Admin"
             });
           }
         });
       }
-      if (bankReceiptsJson.ok && bankReceiptsJson.data) {
+      if (bankReceiptsJson.ok && Array.isArray(bankReceiptsJson.data)) {
         bankReceiptsJson.data.forEach((r: any) => {
           const match = r.partyId?._id === vendor._id || r.partyId === vendor._id || r.party === vendor._id || r.party === vendor.name || r.party === vendor.companyName;
           if (match) {
-            vendorPayments.push({
-              ...r,
+            addUniqueVendorTx(r, "R", {
               method: "Bank Receipt",
               isVendorReceipt: true,
-              reference: r.instrumentNo || r.receiptNumber,
+              reference: r.instrumentNo || r.reference || r.receiptNumber || r.voucherNo,
               voucherNo: r.receiptNumber || r.voucherNo,
               user: "Admin"
             });
@@ -184,12 +198,13 @@ export default function VendorProfileHistory({
   };
 
   useEffect(() => {
+    setCurrentVendor(vendor);
     fetchData();
   }, [vendor]);
 
   // Recalculates transactions ledger when date range is applied
   const getProcessedLedger = () => {
-    const initialOpening = vendor.openingBalance || 0;
+    const initialOpening = currentVendor.openingBalance || 0;
     const startRange = filterByPeriod ? new Date(ledgerFromDate || "2000-01-01") : new Date("2000-01-01");
     const endRange = filterByPeriod ? new Date(ledgerToDate || "2100-01-01") : new Date("2100-01-01");
     if (filterByPeriod) {
@@ -200,8 +215,22 @@ export default function VendorProfileHistory({
 
     // Process Purchases & Returns (Purchases increase credit (payable), Returns increase debit (receivable))
     purchases.forEach((p: any) => {
+      if (p.type === "quotation" || p.type === "purchase_order" || p.status === "cancelled" || p.status === "Cancelled") {
+        return;
+      }
       const isReturn = p.type === "purchase_return" || p.type === "non_tax_purchase_return";
       const totalAmt = Number(p.totalAmount) || 0;
+      const itemsList = p.lines || p.items || [];
+      let productDesc = "";
+      if (itemsList.length > 0) {
+        productDesc = itemsList.map((item: any) => {
+          const name = item.itemId?.name || item.description || item.itemName || "";
+          const qty = item.qty || item.cartons || 1;
+          const rate = item.rate || item.unitPrice || 0;
+          const total = qty * rate;
+          return `(${name} - ${qty} @Rs.${rate.toLocaleString()} =Rs.${total.toLocaleString()})`;
+        }).join(" ");
+      }
       let paidAtCreation = 0;
       if (!isReturn) {
         const invNo = p.invoiceNo || "";
@@ -221,9 +250,11 @@ export default function VendorProfileHistory({
       }
       txs.push({
         date: new Date(p.date || p.createdAt),
+        createdAtMs: new Date(p.createdAt || p.updatedAt || p.date || 0).getTime(),
         voucherNo: p.invoiceNo || p.poNumber,
+        reference: p.vehicleNo || p.builtyNo || p.reference || "",
         type: isReturn ? "Purchase Return" : "Purchase Invoice",
-        remarks: p.notes || (isReturn ? "Goods Returned to Vendor" : `Purchase invoice posted (${p.paymentMethod || 'Credit'})`),
+        remarks: productDesc || p.notes || (isReturn ? "Goods Returned to Vendor" : `Purchase invoice posted (${p.paymentMethod || 'Credit'})`),
         debit: isReturn ? totalAmt : paidAtCreation,
         credit: isReturn ? 0 : totalAmt
       });
@@ -234,7 +265,9 @@ export default function VendorProfileHistory({
       const isVendorReceipt = p.isVendorReceipt || p.method === "Cash Receipt" || p.method === "Bank Receipt";
       txs.push({
         date: new Date(p.date || p.createdAt),
+        createdAtMs: new Date(p.createdAt || p.updatedAt || p.date || 0).getTime(),
         voucherNo: p.voucherNo || p.receiptNumber,
+        reference: p.reference || "",
         type: isVendorReceipt ? "Vendor Receipt" : (p.method === "Cash" ? "Cash Payment" : "Bank Payment"),
         remarks: p.narration || p.notes || (isVendorReceipt ? "Receipt from Vendor" : `Payment made via ${p.method}`),
         debit: isVendorReceipt ? 0 : (p.amount || 0),
@@ -242,8 +275,12 @@ export default function VendorProfileHistory({
       });
     });
 
-    // Sort all transactions chronologically
-    txs.sort((a, b) => a.date.getTime() - b.date.getTime());
+    // Sort strictly First-In, First-Ordered (by date ascending, tie-broken by creation timestamp ascending)
+    txs.sort((a, b) => {
+      const diff = a.date.getTime() - b.date.getTime();
+      if (diff !== 0) return diff;
+      return (a.createdAtMs || 0) - (b.createdAtMs || 0);
+    });
 
     let opening = initialOpening;
     const beforeTxs = txs.filter(t => t.date.getTime() < startRange.getTime());
@@ -684,14 +721,19 @@ export default function VendorProfileHistory({
                           const unpaidVal = (item.totalAmount || 0) - (item.amountReceived || 0);
 
                           return (
-                            <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-855/50">
-                              <td className="px-4 py-3.5"><span className="font-extrabold text-slate-900 dark:text-white">{item.invoiceNo || item.voucherNo}</span></td>
+                        <tr
+                          key={idx}
+                          onClick={() => setViewPurchase(item)}
+                          className="hover:bg-slate-50/50 dark:hover:bg-slate-855/50 cursor-pointer transition-colors"
+                          title="Click to inspect purchase invoice"
+                        >
+                              <td className="px-4 py-3.5"><span className="font-extrabold text-blue-600 hover:underline">{item.invoiceNo || item.voucherNo}</span></td>
                               <td className="px-4 py-3.5">{new Date(item.date || item.createdAt).toLocaleDateString()}</td>
                               <td className="px-4 py-3.5 max-w-[200px] truncate" title={itemsSummary}>{itemsSummary || "-"}</td>
                               <td className="px-4 py-3.5 text-center">{totalQty}</td>
                               <td className="px-4 py-3.5 text-right text-slate-950 dark:text-white">PKR {Math.round(item.totalAmount || 0).toLocaleString()}</td>
-                              <td className="px-4 py-3.5 text-right text-emerald-600">PKR {Math.round(item.amountReceived || 0).toLocaleString()}</td>
-                              <td className="px-4 py-3.5 text-right text-rose-600 font-extrabold">PKR {Math.round(unpaidVal).toLocaleString()}</td>
+                              <td className="px-4 py-3.5 text-right text-emerald-600">PKR {Math.round(Math.max(Number(item.amountPaid) || 0, Number(item.amountReceived) || 0)).toLocaleString()}</td>
+                              <td className="px-4 py-3.5 text-right text-rose-600 font-extrabold">PKR {Math.round(Math.max(0, (item.totalAmount || 0) - Math.max(Number(item.amountPaid) || 0, Number(item.amountReceived) || 0))).toLocaleString()}</td>
                             </tr>
                           );
                         })
@@ -1063,66 +1105,72 @@ export default function VendorProfileHistory({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-widest text-slate-500">
                       <tr>
-                        <th className="px-4 py-3">Date</th>
-                        <th className="px-4 py-3">Doc No</th>
-                        <th className="px-4 py-3">Type</th>
-                        <th className="px-4 py-3">Description</th>
-                        <th className="px-4 py-3 text-right">Debit (Dr)</th>
-                        <th className="px-4 py-3 text-right">Credit (Cr)</th>
-                        <th className="px-4 py-3 text-right">Running Balance</th>
+                        <th className="px-3 py-3">Date</th>
+                        <th className="px-3 py-3">Tran. No.</th>
+                        <th className="px-3 py-3">Reference No.</th>
+                        <th className="px-3 py-3">Description</th>
+                        <th className="px-3 py-3 text-right">Debit PKR</th>
+                        <th className="px-3 py-3 text-right">Credit PKR</th>
+                        <th className="px-3 py-3 text-right">Balance PKR</th>
+                        <th className="px-3 py-3 text-center">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-850 font-bold text-slate-700 dark:text-slate-350">
-                      <tr className="bg-slate-50/50 dark:bg-slate-850/50 font-black">
-                        <td className="px-4 py-3 text-slate-400">{filterByPeriod && ledgerFromDate ? new Date(ledgerFromDate).toLocaleDateString() : "-"}</td>
-                        <td className="px-4 py-3">-</td>
-                        <td className="px-4 py-3">
-                          <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-[9px] rounded font-black tracking-widest text-slate-500">OPEN</span>
+                      <tr className="bg-amber-50/60 dark:bg-slate-850/50 font-black">
+                        <td className="px-3 py-3 text-slate-400">{filterByPeriod && ledgerFromDate ? (() => { const d = new Date(ledgerFromDate); return `${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getFullYear()).slice(-2)}`; })() : "-"}</td>
+                        <td className="px-3 py-3 text-slate-500">OB</td>
+                        <td className="px-3 py-3">-</td>
+                        <td className="px-3 py-3 font-black text-slate-600 dark:text-slate-300">{filterByPeriod ? "Opening Balance" : "Balance Brought Forward"}</td>
+                        <td className="px-3 py-3 text-right">{ledgerData.opening < 0 ? `${Math.round(Math.abs(ledgerData.opening)).toLocaleString()}.00` : "-"}</td>
+                        <td className="px-3 py-3 text-right">{ledgerData.opening > 0 ? `${Math.round(ledgerData.opening).toLocaleString()}.00` : "-"}</td>
+                        <td className="px-3 py-3 text-right text-slate-900 dark:text-white font-extrabold">{Math.round(Math.abs(ledgerData.opening)).toLocaleString()}.00</td>
+                        <td className="px-3 py-3 text-center">
+                          <span className={`px-2 py-0.5 rounded text-[9px] font-black ${ledgerData.opening >= 0 ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-600"}`}>{ledgerData.opening >= 0 ? "Credit" : "Debit"}</span>
                         </td>
-                        <td className="px-4 py-3 uppercase tracking-tighter text-slate-400">{filterByPeriod ? "Opening Balance" : "Balance Brought Forward"}</td>
-                        <td className="px-4 py-3 text-right">-</td>
-                        <td className="px-4 py-3 text-right">-</td>
-                        <td className="px-4 py-3 text-right text-slate-900 dark:text-white">Rs. {Math.round(ledgerData.opening).toLocaleString()}</td>
                       </tr>
 
                       {ledgerData.rows.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="px-4 py-8 text-center text-slate-400 font-bold italic uppercase tracking-wider text-[10px]">
+                          <td colSpan={8} className="px-3 py-8 text-center text-slate-400 font-bold italic uppercase tracking-wider text-[10px]">
                             No transactions recorded during this period
                           </td>
                         </tr>
                       ) : (
-                        ledgerData.rows.map((row, i) => (
+                        ledgerData.rows.map((row, i) => {
+                          const d = new Date(row.date);
+                          const dateStr = `${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getFullYear()).slice(-2)}`;
+                          return (
                           <tr key={i} className="hover:bg-slate-50/50 dark:hover:bg-slate-850/50 transition-colors">
-                            <td className="px-4 py-3">{new Date(row.date).toLocaleDateString()}</td>
-                            <td className="px-4 py-3 text-blue-600">{row.voucherNo}</td>
-                            <td className="px-4 py-3">
-                              <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest ${
-                                row.type?.includes("Payment") ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"
-                              }`}>
-                                {row.type}
-                              </span>
+                            <td className="px-3 py-3">{dateStr}</td>
+                            <td className="px-3 py-3 text-blue-600 font-extrabold">{row.voucherNo}</td>
+                            <td className="px-3 py-3 text-slate-500">{row.reference || "-"}</td>
+                            <td className="px-3 py-3 text-xs max-w-[300px] truncate" title={row.remarks}>{row.remarks}</td>
+                            <td className="px-3 py-3 text-right text-rose-700">
+                              {row.debit > 0 ? `${Math.round(row.debit).toLocaleString()}.00` : ""}
                             </td>
-                            <td className="px-4 py-3">{row.remarks}</td>
-                            <td className="px-4 py-3 text-right text-rose-700">
-                              {row.debit > 0 ? `Rs. ${Math.round(row.debit).toLocaleString()}` : "-"}
+                            <td className="px-3 py-3 text-right text-emerald-700">
+                              {row.credit > 0 ? `${Math.round(row.credit).toLocaleString()}.00` : ""}
                             </td>
-                            <td className="px-4 py-3 text-right text-emerald-700">
-                              {row.credit > 0 ? `Rs. ${Math.round(row.credit).toLocaleString()}` : "-"}
+                            <td className="px-3 py-3 text-right text-slate-900 dark:text-white font-extrabold">
+                              {Math.round(Math.abs(row.runningBalance)).toLocaleString()}.00
                             </td>
-                            <td className="px-4 py-3 text-right text-slate-900 dark:text-white font-extrabold">
-                              Rs. {Math.round(row.runningBalance).toLocaleString()}
+                            <td className="px-3 py-3 text-center">
+                              <span className={`px-2 py-0.5 rounded text-[9px] font-black ${row.runningBalance >= 0 ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-600"}`}>{row.runningBalance >= 0 ? "Credit" : "Debit"}</span>
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       )}
 
-                      <tr className="bg-slate-100 dark:bg-slate-800 font-black text-slate-950 dark:text-white border-t border-slate-200 dark:border-slate-700">
-                        <td colSpan={4} className="px-4 py-3.5 text-right uppercase tracking-widest text-[9px]">Statement Summary & Closing</td>
-                        <td className="px-4 py-3.5 text-right text-rose-700">Rs. {Math.round(ledgerData.totalDr).toLocaleString()}</td>
-                        <td className="px-4 py-3.5 text-right text-emerald-700">Rs. {Math.round(ledgerData.totalCr).toLocaleString()}</td>
-                        <td className="px-4 py-3.5 text-right text-maroon-800 dark:text-maroon-400 text-sm">
-                          Rs. {Math.round(ledgerData.closing).toLocaleString()}
+                      <tr className="bg-slate-100 dark:bg-slate-800 font-black text-slate-950 dark:text-white border-t-2 border-slate-300 dark:border-slate-700">
+                        <td colSpan={4} className="px-3 py-3.5 text-right uppercase tracking-widest text-[9px]">Totals PKR</td>
+                        <td className="px-3 py-3.5 text-right text-rose-700">{Math.round(ledgerData.totalDr).toLocaleString()}.00</td>
+                        <td className="px-3 py-3.5 text-right text-emerald-700">{Math.round(ledgerData.totalCr).toLocaleString()}.00</td>
+                        <td className="px-3 py-3.5 text-right text-maroon-800 dark:text-maroon-400 text-sm font-extrabold">
+                          {Math.round(Math.abs(ledgerData.closing)).toLocaleString()}.00
+                        </td>
+                        <td className="px-3 py-3.5 text-center">
+                          <span className={`px-2.5 py-1 rounded text-[9px] font-black ${ledgerData.closing >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>{ledgerData.closing >= 0 ? "Credit" : "Debit"}</span>
                         </td>
                       </tr>
                     </tbody>
@@ -1201,6 +1249,86 @@ export default function VendorProfileHistory({
           </>
         )}
       </div>
+
+      {/* Purchase Details Viewer Modal */}
+      {viewPurchase && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-900/50">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-3xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[85vh]">
+            <div className="bg-slate-100 dark:bg-slate-800 p-5 flex justify-between items-center shrink-0 border-b border-slate-200 dark:border-slate-700">
+              <div>
+                <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase">Purchase Details</h4>
+                <p className="text-[10px] text-slate-500 font-bold uppercase mt-0.5">Ref No: {viewPurchase.invoiceNo || viewPurchase.voucherNo}</p>
+              </div>
+              <button
+                onClick={() => setViewPurchase(null)}
+                className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full transition-colors text-slate-500 dark:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-6 flex-1 overflow-y-auto space-y-4">
+              <div className="grid grid-cols-2 gap-4 border-b border-slate-100 dark:border-slate-800 pb-4 text-xs font-bold">
+                <div>
+                  <p className="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Bill Info</p>
+                  <p className="text-slate-800 dark:text-slate-200">Date: {new Date(viewPurchase.date || viewPurchase.createdAt).toLocaleDateString()}</p>
+                  <p className="text-slate-800 dark:text-slate-200 uppercase">Method: {viewPurchase.paymentMethod || "Credit"}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Supplier</p>
+                  <p className="text-slate-800 dark:text-slate-200">{currentVendor.name}</p>
+                  <p className="text-slate-500 text-[11px]">{currentVendor.phone || "-"}</p>
+                </div>
+              </div>
+              <div className="border border-slate-100 dark:border-slate-800 rounded-xl overflow-hidden">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 font-black uppercase text-[10px] text-slate-400">
+                      <th className="px-4 py-2">Description</th>
+                      <th className="px-4 py-2 text-center w-12">Qty</th>
+                      <th className="px-4 py-2 text-right w-24">Rate</th>
+                      <th className="px-4 py-2 text-right w-24">Net Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-50 dark:divide-slate-800/50 text-slate-700 dark:text-slate-300">
+                    {(viewPurchase.lines || viewPurchase.items || []).map((line: any, i: number) => (
+                      <tr key={i}>
+                        <td className="px-4 py-2.5 font-bold">{line.description || line.itemName || "Item"}</td>
+                        <td className="px-4 py-2.5 text-center">{line.qty || line.cartons || 1}</td>
+                        <td className="px-4 py-2.5 text-right">PKR {Math.round(line.rate || line.unitPrice || 0).toLocaleString()}</td>
+                        <td className="px-4 py-2.5 text-right font-black text-slate-900 dark:text-white">PKR {Math.round(line.netAmount || line.total || 0).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-between items-center pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  onClick={() => {
+                    setWaDocData({
+                      ...viewPurchase,
+                      lines: viewPurchase.lines || viewPurchase.items,
+                      rows: viewPurchase.lines || viewPurchase.items,
+                      vendorName: currentVendor.name,
+                      vendorAddress: currentVendor.address,
+                      location: currentVendor.address,
+                      phone: currentVendor.phone
+                    });
+                    setWaType("Invoice");
+                    setIsWhatsAppModalOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-[#25D366] hover:bg-[#1EBE5D] text-white rounded-xl text-xs font-black shadow-md transition-all"
+                >
+                  <MessageCircle size={15} />
+                  Send WhatsApp Bill
+                </button>
+                <span className="text-sm font-black text-maroon-800 dark:text-maroon-400">
+                  Net Amount: PKR {Math.round(viewPurchase.totalAmount || 0).toLocaleString()}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* WhatsApp Sharing */}
       <WhatsAppShareModal 

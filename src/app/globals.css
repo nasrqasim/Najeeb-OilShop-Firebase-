@@ -19,36 +19,155 @@
 }
 
 .dark {
-  --bg-primary: #020617;
-  --bg-secondary: #0f172a;
-  --bg-card: #1e293b;
-  --border-color: #1e293b;
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #475569;
-  --input-bg: #1e293b;
+  --bg-primary: #0F172A;
+  --bg-secondary: #1E293B;
+  --bg-card: #1E293B;
+  --bg-input: #243247;
+  --bg-row-alt: #2B3A52;
+  --border-color: #334155;
+  --text-primary: #F8FAFC;
+  --text-main: #E2E8F0;
+  --text-secondary: #94A3B8;
+  --text-muted: #94A3B8;
+  --input-bg: #243247;
   --input-border: #334155;
+  --accent-sky: #38BDF8;
+  --accent-green: #22C55E;
+  --accent-maroon: #7F1D1D;
 }
 
 /* ===================================================
-   GLOBAL ELEMENT DEFAULTS
+   GLOBAL ELEMENT DEFAULTS & NIGHT-VISION DARK THEME
    =================================================== */
 
 body {
   @apply bg-slate-100 text-slate-900 transition-colors duration-300;
 }
 
-.dark body {
-  @apply bg-slate-950 text-slate-100;
+.dark body,
+.dark html {
+  background-color: #0F172A !important;
+  color: #E2E8F0 !important;
 }
 
-/* Make ALL form elements respect dark mode globally */
+/* Soft Eye-Friendly Headings & Text in Night-Vision Dark Mode */
+.dark h1, 
+.dark h2, 
+.dark h3, 
+.dark h4, 
+.dark h5, 
+.dark h6 {
+  color: #F8FAFC !important;
+}
+
+.dark p, 
+.dark span:not([class*="text-rose-"]):not([class*="text-emerald-"]):not([class*="text-amber-"]):not([class*="text-blue-"]):not([class*="text-sky-"]):not([class*="text-cyan-"]):not([class*="text-purple-"]):not([class*="text-red-"]):not([class*="text-green-"]):not([class*="text-orange-"]):not([class*="text-yellow-"]) {
+  color: #E2E8F0 !important;
+}
+
+/* Balanced Cool Grey Secondary Labels */
+.dark .text-slate-400,
+.dark .text-slate-500,
+.dark .text-slate-600,
+.dark .text-gray-400,
+.dark .text-gray-500,
+.dark .text-muted-foreground {
+  color: #94A3B8 !important;
+}
+
+.dark .text-slate-700,
+.dark .text-slate-800,
+.dark .text-slate-900,
+.dark .text-gray-700,
+.dark .text-gray-800,
+.dark .text-gray-900 {
+  color: #F8FAFC !important;
+}
+
+/* Tables in Night-Vision Dark Mode */
+.dark table {
+  background-color: #1E293B !important;
+  color: #E2E8F0 !important;
+}
+
+.dark thead,
+.dark thead tr,
+.dark thead th {
+  background-color: #243247 !important;
+  color: #94A3B8 !important;
+  font-weight: 800 !important;
+  border-color: #334155 !important;
+}
+
+.dark tbody tr {
+  border-color: #334155 !important;
+  background-color: #1E293B !important;
+}
+
+.dark tbody tr:nth-child(even) {
+  background-color: #243247 !important;
+}
+
+.dark tbody tr:hover {
+  background-color: #2B3A52 !important;
+}
+
+.dark tbody td {
+  color: #E2E8F0 !important;
+  border-color: #334155 !important;
+}
+
+/* Form inputs & controls in Night-Vision Dark Mode */
 .dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 .dark select,
 .dark textarea {
-  background-color: #1e293b;
-  border-color: #334155;
-  color: #f1f5f9;
+  background-color: #243247 !important;
+  border-color: #334155 !important;
+  color: #F8FAFC !important;
+  font-weight: 600 !important;
+}
+
+.dark input:focus:not([type="checkbox"]):not([type="radio"]),
+.dark select:focus,
+.dark textarea:focus {
+  border-color: #38BDF8 !important;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #94A3B8 !important;
+}
+
+.dark label {
+  color: #94A3B8 !important;
+}
+
+/* Modal, Panel & Card containers in Night-Vision Dark Mode */
+.dark .bg-white,
+.dark .bg-slate-900 {
+  background-color: #1E293B !important;
+  color: #E2E8F0 !important;
+}
+
+.dark .bg-slate-950 {
+  background-color: #0F172A !important;
+}
+
+.dark .border-slate-100,
+.dark .border-slate-200,
+.dark .border-slate-300,
+.dark .border-slate-800 {
+  border-color: #334155 !important;
+}
+
+.dark .bg-slate-50,
+.dark .bg-slate-100,
+.dark .bg-slate-800 {
+  background-color: #243247 !important;
+}
+
+.dark button {
+  color: #E2E8F0;
 }
 
 /* ===================================================
@@ -56,19 +175,50 @@ body {
    =================================================== */
 
 .erp-card {
-  @apply rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition-all duration-300;
+  border-radius: 0.75rem;
+  border: 1px solid #e2e8f0;
+  background-color: #ffffff;
+  padding: 1rem;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .dark .erp-card {
-  @apply bg-slate-900 border-slate-800 shadow-none;
+  background-color: #1E293B !important;
+  border-color: #334155 !important;
+  box-shadow: none !important;
 }
 
 .erp-page {
-  @apply bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm;
+  background-color: #ffffff;
+  border-radius: 1rem;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+}
+
+.dark .erp-page {
+  background-color: #1E293B !important;
+  border-color: #334155 !important;
+  box-shadow: none !important;
 }
 
 .erp-input {
-  @apply w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:ring-4 focus:ring-maroon-800/5 outline-none transition-all;
+  width: 100%;
+  padding: 0.75rem 1rem;
+  background-color: #f8fafc;
+  border: 1px solid #f1f5f9;
+  border-radius: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #0f172a;
+  outline: none;
+  transition: all 0.2s;
+}
+
+.dark .erp-input {
+  background-color: #243247 !important;
+  border-color: #334155 !important;
+  color: #F8FAFC !important;
 }
 
 /* ===================================================
@@ -76,14 +226,50 @@ body {
    =================================================== */
 
 .custom-scrollbar::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
 }
 .custom-scrollbar::-webkit-scrollbar-track {
   background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  @apply bg-slate-200 dark:bg-slate-700 rounded-full;
+  @apply bg-slate-300 dark:bg-slate-700 rounded-full;
+}
+
+.visible-scrollbar::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.visible-scrollbar::-webkit-scrollbar-track {
+  background: #e2e8f0;
+  border-radius: 8px;
+}
+.dark .visible-scrollbar::-webkit-scrollbar-track {
+  background: #1e1e1e;
+  border-radius: 8px;
+}
+.visible-scrollbar::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 8px;
+  border: 2px solid #e2e8f0;
+}
+.dark .visible-scrollbar::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-radius: 8px;
+  border: 2px solid #1e1e1e;
+}
+.visible-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+.dark .visible-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+.visible-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 #e2e8f0;
+}
+.dark .visible-scrollbar {
+  scrollbar-color: #475569 #1e1e1e;
 }
 
 /* ===================================================

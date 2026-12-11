@@ -4,20 +4,24 @@ import {
   Bell, 
   Search, 
   Moon, 
-  Sun,
+  Sun, 
   HelpCircle, 
-  RefreshCw,
-  LogOut
+  RefreshCw, 
+  LogOut,
+  Menu
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { useState, useEffect } from "react";
 import WidgetVisibilityPanel, { WidgetKey } from "@/components/dashboard/WidgetVisibilityPanel";
 import ReorderNotificationBell from "@/components/erp/ReorderNotificationBell";
-
+import SyncIndicator from "@/components/layout/SyncIndicator";
+import UpdateNotification from "@/components/layout/UpdateNotification";
+import { InstallAppButton } from "@/components/pwa/InstallAppButton";
 
 interface TopBarProps {
   title: string;
   onSearchClick?: () => void;
+  onToggleNav?: () => void;
   widgetVisibility?: Record<WidgetKey, boolean>;
   onWidgetToggle?: (key: WidgetKey) => void;
   user: {
@@ -27,7 +31,14 @@ interface TopBarProps {
   };
 }
 
-export default function TopBar({ title, user, onSearchClick, widgetVisibility, onWidgetToggle }: TopBarProps) {
+export default function TopBar({ 
+  title, 
+  user, 
+  onSearchClick, 
+  onToggleNav, 
+  widgetVisibility, 
+  onWidgetToggle 
+}: TopBarProps) {
   const [theme, setTheme] = useState<"light" | "dark">("light");
 
   useEffect(() => {
@@ -46,61 +57,75 @@ export default function TopBar({ title, user, onSearchClick, widgetVisibility, o
   };
 
   return (
-    <header className="sticky top-0 h-16 bg-gradient-to-r from-maroon-900 to-maroon-800 border-b border-maroon-700/50 px-6 flex items-center justify-between z-40 shadow-lg shadow-maroon-900/10">
-      <div className="flex items-center gap-4">
-        <h1 className="text-xl font-black text-white tracking-tighter uppercase">AL HADEED TRADERS</h1>
+    <header className="sticky top-0 h-16 bg-gradient-to-r from-maroon-900 to-maroon-800 dark:from-[#4A0E17] dark:to-[#7F1D1D] border-b border-maroon-700/50 dark:border-[#334155] px-3 sm:px-6 flex items-center justify-between z-40 shadow-lg shadow-maroon-900/10">
+      <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+        {/* Mobile Hamburger Menu Toggle */}
+        <button
+          type="button"
+          onClick={onToggleNav}
+          className="lg:hidden p-2 text-white hover:bg-white/10 rounded-lg transition-all focus:outline-none focus:ring-2 focus:ring-white/20"
+          aria-label="Toggle navigation menu"
+        >
+          <Menu size={22} />
+        </button>
+
+        <h1 className="text-sm sm:text-base lg:text-xl font-black text-white tracking-tighter uppercase truncate">
+          AL HADEED TRADERS
+        </h1>
+        
+        <div className="hidden sm:flex items-center gap-2">
+          <SyncIndicator />
+          <UpdateNotification />
+          <InstallAppButton variant="header" />
+        </div>
       </div>
 
-      <div className="flex items-center gap-3">
-        {/* Removed Last 30 Days and Last updated info */}
-
-        <div className="flex items-center gap-1 border-r border-white/10 pr-4 mr-4">
+      <div className="flex items-center gap-1 sm:gap-3">
+        <div className="flex items-center gap-1 sm:border-r border-white/10 sm:pr-3 sm:mr-3">
           <button 
             onClick={onSearchClick}
-            className="p-2 text-maroon-200 hover:bg-white dark:bg-slate-900/10 rounded-lg transition-all"
+            className="p-1.5 sm:p-2 text-maroon-200 hover:bg-white/10 rounded-lg transition-all"
+            title="Search (Ctrl+K)"
           >
-            <Search size={20} />
+            <Search size={18} />
           </button>
           <button 
             onClick={toggleTheme}
-            className="p-2 text-maroon-200 hover:bg-white dark:bg-slate-900/10 rounded-lg transition-all"
+            className="p-1.5 sm:p-2 text-maroon-200 hover:bg-white/10 rounded-lg transition-all"
+            title="Toggle Theme"
           >
-            {theme === "light" ? <Moon size={20} /> : <Sun size={20} />}
+            {theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
           </button>
           <button 
             onClick={() => window.location.reload()}
-            className="p-2 text-maroon-200 hover:bg-white/10 rounded-lg transition-all"
+            className="p-1.5 sm:p-2 text-maroon-200 hover:bg-white/10 rounded-lg transition-all"
             title="Refresh"
           >
-            <RefreshCw size={20} />
+            <RefreshCw size={18} />
           </button>
           <ReorderNotificationBell />
           {/* Widget Visibility — only shown on dashboard */}
           {widgetVisibility && onWidgetToggle ? (
-            <WidgetVisibilityPanel visibility={widgetVisibility} onToggle={onWidgetToggle} />
-          ) : (
-            <button className="p-2 text-maroon-200 hover:bg-white/10 rounded-lg transition-all">
-              <span className="opacity-30"><svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'><rect x='3' y='3' width='7' height='7'/><rect x='14' y='3' width='7' height='7'/><rect x='3' y='14' width='7' height='7'/><rect x='14' y='14' width='7' height='7'/></svg></span>
-            </button>
-          )}
-          <button className="p-2 text-maroon-200 hover:bg-white dark:bg-slate-900/10 rounded-lg transition-all">
-            <HelpCircle size={20} />
-          </button>
+            <div className="hidden sm:block">
+              <WidgetVisibilityPanel visibility={widgetVisibility} onToggle={onWidgetToggle} />
+            </div>
+          ) : null}
         </div>
 
-        <div className="flex items-center gap-3 pl-4 border-l border-white/10">
-            <div className="text-right">
-              <p className="text-xs font-black text-white leading-none tracking-tight">{user.name}</p>
-              <p className="text-[10px] text-maroon-200 mt-1 uppercase font-bold tracking-widest">{user.oilshop || "Al Hadeed Traders"} • {user.role}</p>
-            </div>
-            <button 
-              onClick={() => signOut()}
-              className="flex items-center gap-2 px-4 py-1.5 text-xs font-black uppercase tracking-widest text-white bg-maroon-700/50 border border-maroon-600 hover:bg-maroon-700 transition-all rounded-xl"
-            >
-              <LogOut size={14} />
-              Logout
-            </button>
+        <div className="flex items-center gap-2 sm:gap-3 pl-1 sm:pl-3 sm:border-l border-white/10">
+          <div className="hidden md:block text-right">
+            <p className="text-xs font-black text-white leading-none tracking-tight">{user.name}</p>
+            <p className="text-[10px] text-maroon-200 mt-1 uppercase font-bold tracking-widest">{user.oilshop || "Al Hadeed Traders"} • {user.role}</p>
           </div>
+          <button 
+            onClick={() => signOut()}
+            className="flex items-center gap-1 sm:gap-2 px-2.5 sm:px-4 py-1.5 text-[11px] sm:text-xs font-black uppercase tracking-wider sm:tracking-widest text-white bg-maroon-700/50 border border-maroon-600 hover:bg-maroon-700 transition-all rounded-xl"
+            title="Sign out"
+          >
+            <LogOut size={13} />
+            <span className="hidden sm:inline">Logout</span>
+          </button>
+        </div>
       </div>
     </header>
   );

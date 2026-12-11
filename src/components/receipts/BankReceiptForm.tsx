@@ -135,20 +135,25 @@ export default function BankReceiptForm({ onClose }: BankReceiptFormProps) {
                 </div>
                 <div className="space-y-1">
                   <label className="text-[10px] font-black text-slate-400 uppercase flex items-center gap-1">
-                    <Landmark size={12} /> Deposit To *
+                    <Landmark size={12} /> Deposit Account (Bank / Cash) *
                   </label>
                   <select
                     value={formData.bankAccountId}
                     onChange={(e) => setFormData({ ...formData, bankAccountId: e.target.value })}
                     required
-                    className="w-full px-4 py-3 border rounded-xl text-sm font-bold"
+                    className="w-full px-4 py-3 border rounded-xl text-sm font-bold bg-white dark:bg-slate-900"
                   >
-                    <option value="">Select Bank Account</option>
-                    {banks.map((b) => (
-                      <option key={b._id} value={b._id}>
-                        {b.name} - {b.accountNo} (Rs.{(b.balance || 0).toLocaleString()})
-                      </option>
-                    ))}
+                    <option value="">Select Deposit Account (Bank / Cash)...</option>
+                    <optgroup label="🏦 Bank & Digital Accounts">
+                      {banks.map((b) => (
+                        <option key={b._id || b.id} value={b._id || b.id}>
+                          🏦 {b.name} - {b.accountNo} (Rs.{(b.balance || 0).toLocaleString()})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="💵 Cash in Hand">
+                      <option value="cash">💵 Cash in Hand (Shop Counter)</option>
+                    </optgroup>
                   </select>
                 </div>
                 <div className="space-y-1">

@@ -4,7 +4,14 @@ import { getDocuments, createDocument, updateDocument } from "@/lib/firestore/ge
 export async function GET() {
   try {
     const list = await getDocuments("shop_profiles");
-    return ok(list[0] || null);
+    const profile = list[0] || null;
+    if (profile) {
+      const p = String(profile.phone || "").replace(/[^0-9]/g, "");
+      if (!p || p === "03152914836" || p === "03108444612" || p === "03158060240") {
+        profile.phone = "03335411558";
+      }
+    }
+    return ok(profile);
   } catch (e) {
     return fail((e as Error).message);
   }

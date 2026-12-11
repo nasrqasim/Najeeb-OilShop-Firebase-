@@ -1,5 +1,6 @@
 import { fail, ok } from "@/lib/api";
 import { getDocuments } from "@/lib/firestore/genericRepository";
+import { compareInvoicesDesc } from "@/lib/invoiceSort";
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +37,7 @@ export async function GET() {
       };
     });
 
-    populated.sort((a: any, b: any) => new Date(b.date || b.createdAt || 0).getTime() - new Date(a.date || a.createdAt || 0).getTime());
+    populated.sort(compareInvoicesDesc);
 
     return ok(populated);
   } catch (e) {

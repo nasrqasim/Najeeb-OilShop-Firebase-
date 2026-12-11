@@ -101,7 +101,12 @@ export default function CustomerBalancesReportPage() {
           bankPaymentsRes.json()
         ]);
 
-        const partiesList = partiesJson.ok ? partiesJson.data : (Array.isArray(partiesJson) ? partiesJson : []);
+        const rawList = partiesJson.ok ? partiesJson.data : (Array.isArray(partiesJson) ? partiesJson : []);
+        // Walk-in / cash counter customer has no credit balance/khata; exclude from balances
+        const partiesList = rawList.filter((p: any) => {
+          const n = (p.name || p.companyName || "").toLowerCase();
+          return !n.includes("walk-in") && !n.includes("walking") && !n.includes("walk in");
+        });
         const invoicesList = invoicesJson.ok ? invoicesJson.data : (Array.isArray(invoicesJson) ? invoicesJson : []);
         const cashReceiptsList = cashReceiptsJson.ok ? cashReceiptsJson.data : (Array.isArray(cashReceiptsJson) ? cashReceiptsJson : []);
         const bankReceiptsList = bankReceiptsJson.ok ? bankReceiptsJson.data : (Array.isArray(bankReceiptsJson) ? bankReceiptsJson : []);
@@ -133,94 +138,23 @@ export default function CustomerBalancesReportPage() {
     endRange.setHours(23, 59, 59, 999);
 
     const result = rawParties.map((p: any) => {
-      const partyId = p._id;
-      const partyName = p.name || p.companyName || "";
-      const partyCompany = p.companyName || p.name || "";
-      // Use absolute value of opening balance for display (receivables/payables should be positive)
-      const initialOpening = Math.abs(Number(p.openingBalance) || 0);
+      const partyId = p._id || p.id;
+      const calc = calculateCustomerBalance(p, invoices, cashReceipts, bankReceipts, cashPayments, bankPayments);
 
-      // Filter transactions for this customer using identical match rules as CustomerProfileHistory
-      const pInvoices = invoices.filter((inv: any) => 
-        inv.partyId?._id === partyId || inv.partyId === partyId || inv.customerName === partyName || inv.customerName === partyCompany
-      );
-      const pCashReceipts = cashReceipts.filter((r: any) => 
-        r.partyId?._id === partyId || r.partyId === partyId || r.party === partyId || r.party === partyName || r.party === partyCompany
-      );
-      const pBankReceipts = bankReceipts.filter((r: any) => 
-        r.partyId?._id === partyId || r.partyId === partyId || r.party === partyId || r.party === partyName || r.party === partyCompany
-      );
-      const pCashPayments = cashPayments.filter((py: any) => 
-        py.partyId?._id === partyId || py.partyId === partyId || py.vendor === partyId || py.vendor === partyName || py.vendor === partyCompany
-      );
-      const pBankPayments = bankPayments.filter((py: any) => 
-        py.partyId?._id === partyId || py.partyId === partyId || py.vendor === partyId || py.vendor === partyName || py.vendor === partyCompany
-      );
-
-      // Collect all transactions into a single list
-      const txs: any[] = [];
-
-      pInvoices.forEach((s: any) => {
-        const isReturn = s.type === "sale_return" || s.type === "non_tax_sale_return";
-        if (["sale", "non_tax_sale", "pos", "challan", "sale_return", "non_tax_sale_return"].includes(s.type)) {
-          txs.push({
-            date: new Date(s.date || s.createdAt),
-            debit: isReturn ? 0 : s.totalAmount || 0,
-            credit: isReturn ? s.totalAmount || 0 : 0
-          });
-        }
-      });
-
-      pCashReceipts.forEach((r: any) => {
-        txs.push({
-          date: new Date(r.date || r.createdAt),
-          debit: 0,
-          credit: r.amount || 0
-        });
-      });
-
-      pBankReceipts.forEach((r: any) => {
-        txs.push({
-          date: new Date(r.date || r.createdAt),
-          debit: 0,
-          credit: r.amount || 0
-        });
-      });
-
-      pCashPayments.forEach((py: any) => {
-        txs.push({
-          date: new Date(py.date || py.createdAt),
-          debit: py.amount || 0,
-          credit: 0
-        });
-      });
-
-      pBankPayments.forEach((py: any) => {
-        txs.push({
-          date: new Date(py.date || py.createdAt),
-          debit: py.amount || 0,
-          credit: 0
-        });
-      });
-
-      // Calculate Opening Balance (before startRange)
-      let opening = initialOpening;
-      txs.forEach((t) => {
-        if (t.date.getTime() < startRange.getTime()) {
-          opening += t.debit - t.credit;
-        }
-      });
-
-      // Calculate Debit and Credit during the selected date range
+      let opening = (Number(p.openingBalance) || 0) + (Number(p.manualDebit) || 0) - (Number(p.manualCredit) || 0);
       let debit = 0;
       let credit = 0;
-      txs.forEach((t) => {
-        if (t.date.getTime() >= startRange.getTime() && t.date.getTime() <= endRange.getTime()) {
+
+      calc.txs.forEach((t) => {
+        const tMs = t.date.getTime();
+        if (tMs < startRange.getTime()) {
+          opening += t.debit - t.credit;
+        } else if (tMs >= startRange.getTime() && tMs <= endRange.getTime()) {
           debit += t.debit;
           credit += t.credit;
         }
       });
 
-      // Closing Balance
       const closing = opening + debit - credit;
 
       return {
@@ -386,7 +320,7 @@ export default function CustomerBalancesReportPage() {
           />
         </div>
         <div className="space-y-1 lg:col-span-3 xl:col-span-1">
-          <label className="text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">&nbsp;</label>
+          <label className="text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">🔍 Search Customer</label>
           <div className="relative">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={12} />
             <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search customer name..." className="w-full pl-7 pr-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-maroon-800/10 font-medium transition-all" />

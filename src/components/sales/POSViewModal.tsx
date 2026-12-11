@@ -192,7 +192,7 @@ export default function POSViewModal({ isOpen, onClose, sale }: POSViewModalProp
             <h2 className="text-[16px] font-black uppercase tracking-tight text-black" style={{ fontSize: '16px', color: '#000000', fontWeight: 900 }}>
               {companyInfo?.companyName || "AL HADEED TRADERS"}
             </h2>
-            <p className="text-[12px] font-black text-black" style={{ color: '#000000', fontWeight: 900 }}>Tel: {companyInfo?.phone || "03108444612"}</p>
+            <p className="text-[12px] font-black text-black" style={{ color: '#000000', fontWeight: 900 }}>Tel: {(() => { const p = String(companyInfo?.phone || "").replace(/[^0-9]/g, ""); return p && !["03108444612", "03152914836", "03158060240"].includes(p) ? companyInfo.phone : "03335411558"; })()}</p>
           </div>
 
           {/* Solid Filled Black Header Bar for Receipt Type */}

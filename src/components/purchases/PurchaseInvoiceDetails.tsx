@@ -84,7 +84,7 @@ export default function PurchaseInvoiceDetails({ invoice, onClose, onEdit }: Pur
             <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Vendor</p>
               <p className="text-sm font-bold text-slate-900 dark:text-white mt-1">
-                {invoice.partyId?.companyName || invoice.partyId?.name || invoice.vendor || "-"}
+                {invoice.partyId?.companyName || invoice.partyId?.name || invoice.vendorName || invoice.partyName || invoice.vendor || (typeof invoice.partyId === "string" ? invoice.partyId : "-")}
               </p>
             </div>
             <div>

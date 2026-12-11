@@ -1,111 +1,57 @@
-import { db, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, querySnapToData, snapToData } from "./firestore";
+import {
+  getDocuments,
+  createDocument,
+  where,
+} from "./genericRepository";
 
 export async function getAllCashReceipts(partyId?: string) {
-  const colRef = collection(db, "cashreceipts");
   if (partyId) {
-    const q = query(colRef, where("partyId", "==", partyId));
-    const snap = await getDocs(q);
-    return querySnapToData(snap);
+    return getDocuments("cashreceipts", [where("partyId", "==", partyId)]);
   }
-  const snap = await getDocs(colRef);
-  return querySnapToData(snap);
+  return getDocuments("cashreceipts");
 }
 
 export async function createCashReceipt(data: any) {
-  const id = data._id || data.id || doc(collection(db, "cashreceipts")).id;
-  const docRef = doc(db, "cashreceipts", String(id));
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.createdAt = payload.createdAt || new Date().toISOString();
-  payload.updatedAt = new Date().toISOString();
-  await setDoc(docRef, payload, { merge: true });
-  return { _id: id, id, ...payload };
+  return createDocument("cashreceipts", data);
 }
 
 export async function getAllCashPayments(partyId?: string) {
-  const colRef = collection(db, "cashpayments");
   if (partyId) {
-    const q = query(colRef, where("partyId", "==", partyId));
-    const snap = await getDocs(q);
-    return querySnapToData(snap);
+    return getDocuments("cashpayments", [where("partyId", "==", partyId)]);
   }
-  const snap = await getDocs(colRef);
-  return querySnapToData(snap);
+  return getDocuments("cashpayments");
 }
 
 export async function createCashPayment(data: any) {
-  const id = data._id || data.id || doc(collection(db, "cashpayments")).id;
-  const docRef = doc(db, "cashpayments", String(id));
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.createdAt = payload.createdAt || new Date().toISOString();
-  payload.updatedAt = new Date().toISOString();
-  await setDoc(docRef, payload, { merge: true });
-  return { _id: id, id, ...payload };
+  return createDocument("cashpayments", data);
 }
 
 export async function getAllOpeningBalances() {
-  const colRef = collection(db, "openingbalances");
-  const snap = await getDocs(colRef);
-  return querySnapToData(snap);
+  return getDocuments("openingbalances");
 }
 
 export async function createOpeningBalance(data: any) {
-  const id = data._id || data.id || doc(collection(db, "openingbalances")).id;
-  const docRef = doc(db, "openingbalances", String(id));
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.createdAt = payload.createdAt || new Date().toISOString();
-  payload.updatedAt = new Date().toISOString();
-  await setDoc(docRef, payload, { merge: true });
-  return { _id: id, id, ...payload };
+  return createDocument("openingbalances", data);
 }
 
 export async function getAllBankReceipts(partyId?: string) {
-  const colRef = collection(db, "bankreceipts");
   if (partyId) {
-    const q = query(colRef, where("partyId", "==", partyId));
-    const snap = await getDocs(q);
-    return querySnapToData(snap);
+    return getDocuments("bankreceipts", [where("partyId", "==", partyId)]);
   }
-  const snap = await getDocs(colRef);
-  return querySnapToData(snap);
+  return getDocuments("bankreceipts");
 }
 
 export async function createBankReceipt(data: any) {
-  const id = data._id || data.id || doc(collection(db, "bankreceipts")).id;
-  const docRef = doc(db, "bankreceipts", String(id));
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.createdAt = payload.createdAt || new Date().toISOString();
-  payload.updatedAt = new Date().toISOString();
-  await setDoc(docRef, payload, { merge: true });
-  return { _id: id, id, ...payload };
+  return createDocument("bankreceipts", data);
 }
 
 export async function getAllBankPayments(partyId?: string) {
-  const colRef = collection(db, "bankpayments");
   if (partyId) {
-    const q = query(colRef, where("partyId", "==", partyId));
-    const snap = await getDocs(q);
-    return querySnapToData(snap);
+    return getDocuments("bankpayments", [where("partyId", "==", partyId)]);
   }
-  const snap = await getDocs(colRef);
-  return querySnapToData(snap);
+  return getDocuments("bankpayments");
 }
 
 export async function createBankPayment(data: any) {
-  const id = data._id || data.id || doc(collection(db, "bankpayments")).id;
-  const docRef = doc(db, "bankpayments", String(id));
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.createdAt = payload.createdAt || new Date().toISOString();
-  payload.updatedAt = new Date().toISOString();
-  await setDoc(docRef, payload, { merge: true });
-  return { _id: id, id, ...payload };
+  return createDocument("bankpayments", data);
 }

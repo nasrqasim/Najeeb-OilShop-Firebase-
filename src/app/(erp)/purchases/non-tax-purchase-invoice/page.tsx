@@ -6,6 +6,7 @@ import NonTaxPurchaseInvoiceDetails from "@/components/purchases/NonTaxPurchaseI
 import ERPPageHeader from "@/components/erp/ui/ERPPageHeader";
 import { Plus, Search, Filter, Eye, Edit, Trash2, FileText, Link2, ExternalLink, Clock, CheckCircle2, Printer, FileSpreadsheet, Wallet, Receipt, Upload, MessageCircle } from "lucide-react";
 import { exportToExcel, printPage } from "@/lib/excel";
+import { compareInvoicesDesc } from "@/lib/invoiceSort";
 import { loadInvoiceById } from "@/lib/loadInvoice";
 import WhatsAppShareModal from "@/components/erp/whatsapp/WhatsAppShareModal";
 
@@ -37,7 +38,7 @@ export default function NonTaxPurchaseInvoicePage() {
     try {
       const res = await fetch("/api/invoices?type=non_tax_purchase", { cache: "no-store" });
       const json = await res.json();
-      if (json.ok) setInvoices(json.data);
+      if (json.ok && Array.isArray(json.data)) setInvoices([...json.data].sort(compareInvoicesDesc));
     } catch (e) { console.error(e); }
     finally { setIsLoading(false); }
   };

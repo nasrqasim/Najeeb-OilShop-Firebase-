@@ -11,7 +11,6 @@ export const WIDGET_KEYS = [
   "inventoryIntelligence",
   "cashFlow",
   "decisionSupport",
-  "operationalMetrics",
   "activityFeed",
 ] as const;
 
@@ -25,7 +24,6 @@ const WIDGET_LABELS: Record<WidgetKey, string> = {
   inventoryIntelligence: "Inventory Intelligence",
   cashFlow: "Cash Flow",
   decisionSupport: "Decision Support",
-  operationalMetrics: "Operational Metrics",
   activityFeed: "Activity Feed",
 };
 
@@ -37,7 +35,6 @@ const DEFAULT_VISIBILITY: Record<WidgetKey, boolean> = {
   inventoryIntelligence: true,
   cashFlow: true,
   decisionSupport: true,
-  operationalMetrics: true,
   activityFeed: true,
 };
 

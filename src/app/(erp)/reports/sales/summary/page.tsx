@@ -274,16 +274,19 @@ export default function SaleSummaryReportPage() {
         </div>
       </div>
       
-      <div className="flex flex-col sm:flex-row justify-between items-center gap-2">
-        <div className="relative w-full sm:w-72">
-          <Search size={12} className="absolute left-2.5 top-2.5 text-slate-400" />
-          <input 
-            type="text" 
-            placeholder="Search invoice #, customer..." 
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-7 pr-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20" 
-          />
+      <div className="flex flex-col sm:flex-row justify-between items-end gap-2">
+        <div className="w-full sm:w-72 space-y-1">
+          <label className="text-[9px] font-black text-slate-400 dark:text-[#94A3B8] uppercase tracking-widest block">🔍 Search Invoice / Customer</label>
+          <div className="relative">
+            <Search size={12} className="absolute left-2.5 top-2.5 text-slate-400" />
+            <input 
+              type="text" 
+              placeholder="Search invoice #, customer..." 
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-7 pr-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20" 
+            />
+          </div>
         </div>
         <div className="flex gap-2 w-full sm:w-auto justify-end">
           <button 

@@ -3,7 +3,7 @@
 import ERPReportLayout from "@/components/erp/reports/ERPReportLayout";
 import { Download, Printer, Play, Wallet, ArrowUpRight, ArrowDownRight, Activity, Clock, TrendingDown, Calendar, Search, FileSpreadsheet } from "lucide-react";
 import { exportToExcel, printPage } from "@/lib/excel";
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LineChart, Line, ComposedChart, Area, Cell } from 'recharts';
 
 export default function CashFlowManagementReportPage() {
@@ -19,7 +19,7 @@ export default function CashFlowManagementReportPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
 
-  const handleGenerate = async () => {
+  const handleGenerate = useCallback(async () => {
     setIsLoading(true);
     setHasSearched(true);
     try {
@@ -31,7 +31,11 @@ export default function CashFlowManagementReportPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [fromDate, toDate]);
+
+  useEffect(() => {
+    handleGenerate();
+  }, [handleGenerate]);
 
   const stats = [
     { title: "Opening Balance", value: `Rs.${(report?.openingBalance || 0).toLocaleString()}`, icon: Wallet, iconColor: "text-slate-600 dark:text-slate-300", iconBg: "bg-slate-50 dark:bg-slate-800/50" },

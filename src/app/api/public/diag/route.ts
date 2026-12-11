@@ -1,9 +1,38 @@
 import { adminDb } from "@/lib/firestore/admin";
+import { getCollectionData } from "@/lib/firestore/fallbackStore";
 import { NextResponse } from "next/server";
 import { GET as getDashboard } from "@/app/api/dashboard/route";
 
 export async function GET(req: Request) {
   try {
+    if (!adminDb || typeof (adminDb as any).listCollections !== "function") {
+      const invoicesList = getCollectionData("invoices");
+      const itemsList = getCollectionData("items");
+      const partiesList = getCollectionData("parties");
+      const jvList = getCollectionData("journalentries");
+      return NextResponse.json({
+        firebaseProject: "al-hadeed-traders",
+        firestoreConnection: "offline-local-mode",
+        counts: {
+          invoices: invoicesList.length,
+          items: itemsList.length,
+          parties: partiesList.length,
+          journalentries: jvList.length,
+        },
+        invoices: invoicesList.slice(0, 50).map((d: any) => ({
+          id: d._id || d.id,
+          invoiceNo: d.invoiceNo,
+          type: d.type,
+          date: d.date,
+          createdAt: d.createdAt,
+          totalAmount: d.totalAmount,
+          status: d.status,
+          paymentMethod: d.paymentMethod,
+          partyId: d.partyId,
+        })),
+      });
+    }
+
     const collections = await adminDb.listCollections();
     const collectionNames = collections.map(c => c.id);
 

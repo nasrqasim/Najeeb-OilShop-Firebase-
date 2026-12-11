@@ -1,48 +1,33 @@
-import { db, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, querySnapToData, snapToData } from "./firestore";
+import {
+  getDocuments,
+  getDocumentById,
+  createDocument,
+  updateDocument,
+  deleteDocument,
+  where,
+} from "./genericRepository";
 
 const COLLECTION = "journalentries";
 
 export async function getAllJournalEntries(partyId?: string) {
-  const colRef = collection(db, COLLECTION);
   if (partyId) {
-    const q = query(colRef, where("partyId", "==", partyId));
-    const snap = await getDocs(q);
-    return querySnapToData(snap);
+    return getDocuments(COLLECTION, [where("partyId", "==", partyId)]);
   }
-  const snap = await getDocs(colRef);
-  return querySnapToData(snap);
+  return getDocuments(COLLECTION);
 }
 
 export async function getJournalEntryById(id: string) {
-  const docRef = doc(db, COLLECTION, id);
-  const snap = await getDoc(docRef);
-  return snapToData(snap);
+  return getDocumentById(COLLECTION, id);
 }
 
 export async function createJournalEntry(data: any) {
-  const id = data._id || data.id || doc(collection(db, COLLECTION)).id;
-  const docRef = doc(db, COLLECTION, String(id));
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.createdAt = payload.createdAt || new Date().toISOString();
-  payload.updatedAt = new Date().toISOString();
-  await setDoc(docRef, payload, { merge: true });
-  return { _id: id, id, ...payload };
+  return createDocument(COLLECTION, data);
 }
 
 export async function updateJournalEntry(id: string, data: any) {
-  const docRef = doc(db, COLLECTION, id);
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.updatedAt = new Date().toISOString();
-  await updateDoc(docRef, payload);
-  return getJournalEntryById(id);
+  return updateDocument(COLLECTION, id, data);
 }
 
 export async function deleteJournalEntry(id: string) {
-  const docRef = doc(db, COLLECTION, id);
-  await deleteDoc(docRef);
-  return { success: true, id };
+  return deleteDocument(COLLECTION, id);
 }

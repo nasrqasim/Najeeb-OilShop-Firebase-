@@ -21,18 +21,29 @@ export async function GET(req: Request) {
       expenses,
       accounts,
       salaryAdvances,
-      salaryLoans
+      salaryLoans,
+      journalEntries
     ] = await Promise.all([
       getAllInvoices(),
       getAllCashReceipts(),
       getAllBankReceipts(),
       getAllCashPayments(),
       getAllBankPayments(),
-      Promise.all([getDocuments("other_incomes"), getDocuments("incomes")]).then(([oi, i]) => [...(oi || []), ...(i || [])]),
+      Promise.all([getDocuments("other_incomes"), getDocuments("incomes")]).then(([oi, i]) => {
+        const seen = new Set<string>();
+        return [...(oi || []), ...(i || [])].filter((item: any) => {
+          const id = String(item._id || item.id || "");
+          if (!id) return true;
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
+      }),
       getDocuments("expenses"),
       getDocuments("accounts"),
       getDocuments("salary_advances"),
-      getDocuments("salary_loans")
+      getDocuments("salary_loans"),
+      getDocuments("journal_entries").catch(() => [])
     ]);
 
     // Calculate initial opening from cash & bank accounts
@@ -52,7 +63,8 @@ export async function GET(req: Request) {
       otherIncomes,
       expenses,
       salaryAdvances,
-      salaryLoans
+      salaryLoans,
+      journalEntries
     );
 
     return ok({ 

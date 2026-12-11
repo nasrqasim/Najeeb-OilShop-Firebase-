@@ -1,62 +1,106 @@
 "use client";
 
-import { useState } from "react";
-import { Zap, ExternalLink, Sparkles, CheckCircle2, Clock, AlertCircle } from "lucide-react";
+import { useState, useEffect } from "react";
+import { 
+  AlertCircle, 
+  CheckCircle2, 
+  Sparkles, 
+  Clock, 
+  ExternalLink, 
+  ArrowRight,
+  Boxes,
+  Users,
+  DollarSign,
+  TrendingUp,
+  PackageX
+} from "lucide-react";
 import Link from "next/link";
 
 export default function DecisionSupport() {
-  const [activeTab, setActiveTab] = useState("Insights");
-  const insights: any[] = [];
-  const actions: any[] = [];
-  const approvals: any[] = [];
-  const alerts: any[] = [];
+  const [activeTab, setActiveTab] = useState("Alerts");
+  const [data, setData] = useState<{
+    alerts: any[];
+    actions: any[];
+    insights: any[];
+    approvals: any[];
+  }>({
+    alerts: [],
+    actions: [],
+    insights: [],
+    approvals: []
+  });
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const fetchDecisions = async () => {
+      try {
+        const res = await fetch("/api/decision-support");
+        const json = await res.json();
+        if (json.ok && json.data) {
+          setData(json.data);
+        }
+      } catch (e) {
+        console.error("DecisionSupport fetch error:", e);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    fetchDecisions();
+  }, []);
 
   const tabs = [
-    { label: "Insights", count: insights.length },
-    { label: "Actions", count: actions.length },
-    { label: "Approvals", count: approvals.length },
-    { label: "Alerts", count: alerts.length }
+    { label: "Alerts", count: data.alerts.length, icon: AlertCircle, color: "text-rose-600" },
+    { label: "Actions", count: data.actions.length, icon: CheckCircle2, color: "text-blue-600" },
+    { label: "Insights", count: data.insights.length, icon: Sparkles, color: "text-amber-500" },
+    { label: "Approvals", count: data.approvals.length, icon: Clock, color: "text-purple-600" }
   ];
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 shadow-sm border border-slate-100 dark:border-slate-800 h-full transition-all duration-300">
-      <div className="flex items-center justify-between mb-8">
+    <div className="bg-white dark:bg-slate-900 rounded-3xl p-7 shadow-sm border border-slate-100 dark:border-slate-800 transition-all duration-300">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 rounded-lg">
-            <Zap size={20} fill="currentColor" />
+          <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 rounded-2xl border border-amber-200/50 dark:border-amber-900/40">
+            <Sparkles size={20} />
           </div>
           <div>
-            <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 dark:text-white tracking-tight">Decision Support</h2>
-            <p className="text-xs font-medium text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-wider">AI-powered insights and action items</p>
+            <h2 className="text-xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
+              Retail Decision Support & Stock Alerts
+            </h2>
+            <p className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+              Out of stock alerts, udhaar recovery & supplier reminders
+            </p>
           </div>
         </div>
         <Link 
-          href="/ai-insights" 
-          className="flex items-center gap-2 text-sm font-bold text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
+          href="/reports/inventory/low-stock" 
+          className="flex items-center gap-1.5 text-xs font-bold text-maroon-800 dark:text-rose-400 hover:underline px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
         >
-          View More
-          <ExternalLink size={14} />
+          <span>Low Stock Report</span>
+          <ExternalLink size={13} />
         </Link>
       </div>
 
-      <div className="flex flex-wrap gap-2 mb-8">
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2 mb-6">
         {tabs.map((tab) => (
           <button
             key={tab.label}
             onClick={() => setActiveTab(tab.label)}
-            className={`px-4 py-3 rounded-2xl text-xs font-bold flex items-center gap-2 transition-all ${
+            className={`px-4 py-2.5 rounded-2xl text-xs font-black flex items-center gap-2 transition-all cursor-pointer ${
               activeTab === tab.label 
-                ? "bg-maroon-800 text-white shadow-lg" 
-                : "bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 hover:text-slate-800 dark:text-slate-100 dark:hover:text-slate-200"
+                ? "bg-maroon-800 text-white shadow-md shadow-maroon-800/20" 
+                : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700/60"
             }`}
           >
-            {tab.label === "Insights" && <Sparkles size={14} className={activeTab === "Insights" ? "text-amber-300" : "text-amber-500"} />}
-            {tab.label === "Actions" && <CheckCircle2 size={14} />}
-            {tab.label === "Approvals" && <Clock size={14} />}
-            {tab.label === "Alerts" && <AlertCircle size={14} />}
-            {tab.label}
+            <tab.icon size={14} className={activeTab === tab.label ? "text-white" : tab.color} />
+            <span>{tab.label}</span>
             {tab.count > 0 && (
-              <span className={`px-1.5 py-0.5 rounded-md text-[10px] ${activeTab === tab.label ? "bg-white dark:bg-slate-900/20" : "bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300"}`}>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                activeTab === tab.label 
+                  ? "bg-white/20 text-white" 
+                  : "bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300"
+              }`}>
                 {tab.count}
               </span>
             )}
@@ -64,115 +108,145 @@ export default function DecisionSupport() {
         ))}
       </div>
 
-      <div className="space-y-4">
-        {activeTab === "Insights" && insights.length > 0 && insights.map((insight) => (
-          <div key={insight.id} className="p-6 rounded-3xl bg-slate-50 dark:bg-slate-800/50/50 dark:bg-slate-800/30 border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800/50 transition-all group">
-            <div className="flex items-start justify-between mb-4">
-              <div>
-                <h4 className="text-lg font-black text-slate-800 dark:text-slate-100 dark:text-slate-200 group-hover:text-maroon-900 dark:group-hover:text-maroon-400 transition-colors">{insight.title}</h4>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400">{insight.type}</span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 dark:text-slate-400 dark:text-slate-500">{insight.priority}</span>
-                </div>
-              </div>
-              <Sparkles size={24} className="text-amber-400 opacity-20 group-hover:opacity-100 transition-opacity" />
-            </div>
-            <p className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-500 mb-6 leading-relaxed">
-              {insight.description}
-            </p>
-            <div className="flex items-center justify-between pt-6 border-t border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{insight.goal}</span>
-              </div>
-              <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500">{insight.date}</span>
-            </div>
+      {/* Tab Contents */}
+      <div className="space-y-3">
+        {isLoading ? (
+          <div className="py-12 text-center text-slate-400">
+            <div className="w-6 h-6 border-2 border-maroon-800 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
+            <p className="text-xs font-bold">Checking real-time alerts...</p>
           </div>
-        ))}
+        ) : null}
 
-        {activeTab === "Actions" && actions.length > 0 && actions.map((action) => (
-          <div key={action.id} className="p-6 rounded-3xl bg-slate-50 dark:bg-slate-800/50/50 dark:bg-slate-800/30 border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800/50 transition-all group">
-            <div className="flex items-start justify-between mb-4">
-              <div>
-                <h4 className="text-lg font-black text-slate-800 dark:text-slate-100 dark:text-slate-200 group-hover:text-maroon-900 dark:group-hover:text-maroon-400 transition-colors">{action.title}</h4>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400">{action.type}</span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400">{action.priority}</span>
+        {/* 1. ALERTS TAB */}
+        {!isLoading && activeTab === "Alerts" && (
+          data.alerts.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {data.alerts.map((alert) => (
+                <div 
+                  key={alert.id} 
+                  className={`p-4 rounded-2xl border transition-all ${
+                    alert.priority === "CRITICAL"
+                      ? "bg-rose-50/60 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/40"
+                      : "bg-amber-50/60 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900/40"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${
+                        alert.priority === "CRITICAL" 
+                          ? "bg-rose-600 text-white" 
+                          : "bg-amber-600 text-white"
+                      }`}>
+                        {alert.type}
+                      </span>
+                    </div>
+                    {alert.actionHref && (
+                      <Link 
+                        href={alert.actionHref}
+                        className="text-[11px] font-black text-maroon-800 dark:text-rose-400 hover:underline flex items-center gap-1"
+                      >
+                        {alert.actionLabel || "Resolve"} <ArrowRight size={11} />
+                      </Link>
+                    )}
+                  </div>
+                  <h4 className="text-sm font-black text-slate-900 dark:text-white mb-1">{alert.title}</h4>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{alert.description}</p>
                 </div>
-              </div>
-              <CheckCircle2 size={24} className="text-blue-400 opacity-20 group-hover:opacity-100 transition-opacity" />
+              ))}
             </div>
-            <p className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-500 mb-6 leading-relaxed">
-              {action.description}
-            </p>
-            <div className="flex items-center justify-between pt-6 border-t border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="w-2 h-2 rounded-full bg-blue-500"></div>
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{action.goal}</span>
-              </div>
-              <span className="text-[10px] font-bold text-rose-500">{action.date}</span>
+          ) : (
+            <div className="py-10 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+              <CheckCircle2 size={28} className="mx-auto mb-2 text-emerald-500 opacity-60" />
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-300">All Stock & Credit Limits Normal</p>
+              <p className="text-[10px] text-slate-400">Koi bhi item out of stock nahi hai aur koi credit limit exceed nahi hui</p>
             </div>
-          </div>
-        ))}
+          )
+        )}
 
-        {activeTab === "Approvals" && approvals.length > 0 && approvals.map((approval) => (
-          <div key={approval.id} className="p-6 rounded-3xl bg-slate-50 dark:bg-slate-800/50/50 dark:bg-slate-800/30 border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800/50 transition-all group">
-            <div className="flex items-start justify-between mb-4">
-              <div>
-                <h4 className="text-lg font-black text-slate-800 dark:text-slate-100 dark:text-slate-200 group-hover:text-maroon-900 dark:group-hover:text-maroon-400 transition-colors">{approval.title}</h4>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400">{approval.type}</span>
+        {/* 2. ACTIONS TAB */}
+        {!isLoading && activeTab === "Actions" && (
+          data.actions.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {data.actions.map((act) => (
+                <div key={act.id} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/60 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                        {act.type}
+                      </span>
+                      <span className="text-sm font-black text-slate-900 dark:text-white font-mono">{act.target}</span>
+                    </div>
+                    <h4 className="text-sm font-black text-slate-900 dark:text-white mb-1">{act.title}</h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">{act.description}</p>
+                  </div>
+                  {act.actionHref && (
+                    <Link 
+                      href={act.actionHref}
+                      className="self-end text-xs font-bold text-maroon-800 dark:text-rose-400 hover:underline flex items-center gap-1"
+                    >
+                      Enter Transaction <ArrowRight size={12} />
+                    </Link>
+                  )}
                 </div>
-              </div>
-              <Clock size={24} className="text-purple-400 opacity-20 group-hover:opacity-100 transition-opacity" />
+              ))}
             </div>
-            <p className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-500 mb-6 leading-relaxed">
-              {approval.description}
-            </p>
-            <div className="flex items-center justify-between pt-6 border-t border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <button className="px-4 py-1.5 bg-emerald-500 text-white text-xs font-bold rounded-lg hover:bg-emerald-600 transition-colors">Approve</button>
-                <button className="px-4 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-lg hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors">Reject</button>
-              </div>
-              <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500">{approval.date}</span>
+          ) : (
+            <div className="py-10 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+              <CheckCircle2 size={28} className="mx-auto mb-2 text-emerald-500 opacity-60" />
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-300">No Pending Urgent Tasks</p>
             </div>
-          </div>
-        ))}
+          )
+        )}
 
-        {activeTab === "Alerts" && alerts.length > 0 && alerts.map((alert) => (
-          <div key={alert.id} className="p-6 rounded-3xl bg-rose-50/30 dark:bg-rose-900/20 border border-rose-100 dark:border-rose-900/30 hover:bg-rose-50/50 transition-all group">
-            <div className="flex items-start justify-between mb-4">
-              <div>
-                <h4 className="text-lg font-black text-rose-800 dark:text-rose-400 transition-colors">{alert.title}</h4>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400">{alert.type}</span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-600 text-white">{alert.priority}</span>
+        {/* 3. INSIGHTS TAB */}
+        {!isLoading && activeTab === "Insights" && (
+          data.insights.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {data.insights.map((ins) => (
+                <div key={ins.id} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/60">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                      {ins.type}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-400">{ins.goal}</span>
+                  </div>
+                  <h4 className="text-sm font-black text-slate-900 dark:text-white mb-1">{ins.title}</h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{ins.description}</p>
                 </div>
-              </div>
-              <AlertCircle size={24} className="text-rose-400 opacity-50 group-hover:opacity-100 transition-opacity" />
+              ))}
             </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300 mb-6 leading-relaxed">
-              {alert.description}
-            </p>
-            <div className="flex items-center justify-between pt-6 border-t border-rose-100 dark:border-rose-900/30">
-              <div className="flex items-center gap-2">
-                <div className="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></div>
-                <span className="text-xs font-bold text-rose-600 dark:text-rose-400">{alert.goal}</span>
-              </div>
-              <span className="text-[10px] font-bold text-rose-400 dark:text-rose-500">{alert.date}</span>
+          ) : (
+            <div className="py-10 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+              <Sparkles size={28} className="mx-auto mb-2 opacity-40 text-amber-500" />
+              <p className="text-xs font-bold">No performance anomalies detected</p>
             </div>
-          </div>
-        ))}
+          )
+        )}
 
-        {((activeTab === "Insights" && insights.length === 0) ||
-          (activeTab === "Actions" && actions.length === 0) ||
-          (activeTab === "Approvals" && approvals.length === 0) ||
-          (activeTab === "Alerts" && alerts.length === 0)) && (
-          <div className="flex flex-col items-center justify-center py-20 text-slate-300">
-             <CheckCircle2 size={48} strokeWidth={1} className="mb-4 opacity-20" />
-             <p className="text-sm font-bold">All caught up - no pending {activeTab.toLowerCase()}</p>
-             <p className="text-[10px] mt-1 font-medium">System checked: {new Date().toLocaleDateString()}</p>
-          </div>
+        {/* 4. APPROVALS TAB */}
+        {!isLoading && activeTab === "Approvals" && (
+          data.approvals.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {data.approvals.map((app) => (
+                <div key={app.id} className="p-4 rounded-2xl bg-purple-50/40 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-900/40">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-purple-200 text-purple-800 dark:bg-purple-900/60 dark:text-purple-300">
+                      {app.type}
+                    </span>
+                    <span className="text-xs font-black text-purple-900 dark:text-purple-300 font-mono">{app.amount}</span>
+                  </div>
+                  <h4 className="text-sm font-black text-slate-900 dark:text-white mb-1">{app.title}</h4>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">{app.description}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="py-10 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+              <CheckCircle2 size={28} className="mx-auto mb-2 text-emerald-500 opacity-60" />
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-300">No Pending Approvals</p>
+              <p className="text-[10px] text-slate-400">All invoices and discounts are within authorized limits</p>
+            </div>
+          )
         )}
       </div>
     </div>

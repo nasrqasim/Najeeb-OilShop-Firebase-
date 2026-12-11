@@ -77,6 +77,15 @@ export default function CustomersPage() {
     const day = String(today.getDate()).padStart(2, '0');
     setLedgerFromDate(`${year}-${month}-01`);
     setLedgerToDate(`${year}-${month}-${day}`);
+
+    const onRemoteSync = (e: Event) => {
+      const cols: string[] = (e as CustomEvent)?.detail?.collections || [];
+      if (cols.length === 0 || cols.includes("parties") || cols.includes("invoices") || cols.includes("cashreceipts") || cols.includes("bankreceipts")) {
+        fetchCustomers();
+      }
+    };
+    window.addEventListener("erp-remote-data-updated", onRemoteSync);
+    return () => window.removeEventListener("erp-remote-data-updated", onRemoteSync);
   }, []);
 
   const handleAdd = () => {
@@ -410,16 +419,19 @@ export default function CustomersPage() {
 
       {/* Search & Add Section */}
       <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden mb-8">
-        <div className="p-6 bg-white dark:bg-slate-900 flex flex-col md:flex-row gap-4 items-center justify-between">
-          <div className="relative flex-1 max-w-xl">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={18} />
-            <input 
-              type="text" 
-              placeholder="Search by customer name, contact, phone, location..." 
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-12 pr-4 py-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-bold focus:bg-white dark:focus:bg-slate-900 outline-none transition-all dark:text-white"
-            />
+        <div className="p-6 bg-white dark:bg-slate-900 flex flex-col md:flex-row gap-4 items-end justify-between">
+          <div className="flex-1 max-w-xl w-full space-y-1">
+            <label className="text-[9px] font-black text-slate-400 dark:text-[#94A3B8] uppercase tracking-widest block">👥 Search Customer</label>
+            <div className="relative">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={18} />
+              <input 
+                type="text" 
+                placeholder="Search by customer name, contact, phone, location..." 
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-12 pr-4 py-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-bold focus:bg-white dark:focus:bg-slate-900 outline-none transition-all dark:text-white"
+              />
+            </div>
           </div>
           <div className="flex items-center gap-3">
             <button 

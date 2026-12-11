@@ -7,6 +7,7 @@ declare module "next-auth" {
       id: string;
       role: UserRole;
       financialYear: string;
+      permissions?: string[];
     };
   }
 
@@ -14,6 +15,7 @@ declare module "next-auth" {
     id: string;
     role: UserRole;
     financialYear: string;
+    permissions?: string[];
   }
 }
 
@@ -21,5 +23,6 @@ declare module "next-auth/jwt" {
   interface JWT {
     role: UserRole;
     financialYear: string;
+    permissions?: string[];
   }
 }

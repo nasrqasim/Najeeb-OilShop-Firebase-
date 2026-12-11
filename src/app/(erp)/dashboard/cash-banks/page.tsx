@@ -591,6 +591,10 @@ export default function CashBanksPage() {
                 <span>PKR {fmt(Math.abs(card.data.opening))}</span>
               </div>
               <div className="flex justify-between">
+                <span>Total Receipts (incl. Other Inc.):</span>
+                <span className="text-emerald-600 font-black">PKR {fmt(card.data.salesReceipts + card.data.cashReceipts + card.data.bankReceipts + card.data.otherIncome)}</span>
+              </div>
+              <div className="flex justify-between">
                 <span>Sales Collections:</span>
                 <span className="text-emerald-600">PKR {fmt(card.data.salesReceipts)}</span>
               </div>

@@ -32,6 +32,8 @@ import {
   resolveCatalogItem,
   formatQtyDisplay,
 } from "@/lib/itemUnits";
+import { rankAndFilterCustomers, isActiveCustomer } from "@/lib/partySearch";
+import { isWalkInParty } from "@/lib/invoicePayment";
 
 interface SIItem {
   id: string;
@@ -52,18 +54,10 @@ interface SIItem {
 interface SaleInvoiceFormProps {
   onClose: () => void;
   initialData?: any;
+  onSaveSuccess?: (savedInvoice: any) => void;
 }
 
-function ToolbarButton({ icon, label, onClick }: { icon: React.ReactNode, label: string, onClick?: () => void }) {
-  return (
-    <button onClick={onClick} className="flex flex-col items-center justify-center p-1 min-w-[70px] hover:bg-[#d1d5db] rounded transition-all group">
-      <div className="text-slate-600 group-hover:scale-110 transition-transform">{icon}</div>
-      <span className="text-[9px] font-bold mt-1 text-slate-700 group-hover:text-black">{label}</span>
-    </button>
-  );
-}
-
-export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFormProps) {
+export default function SaleInvoiceForm({ onClose, initialData, onSaveSuccess }: SaleInvoiceFormProps) {
   // Form State
   const [formData, setFormData] = useState({
     serialNo: initialData?.invoiceNo || `SI-${Date.now().toString().slice(-6)}`,
@@ -102,6 +96,8 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
     carService: initialData?.carService || 0,
     carServiceDiscount: initialData?.carServiceDiscount || 0,
     amountReceived: initialData?.amountReceived || 0,
+    paymentAccountId: initialData?.paymentAccountId || "cash",
+    paymentMethod: initialData?.paymentMethod || "Cash",
     useAdvance: initialData?.useAdvance || false,
     advanceAmountUsed: initialData?.advanceAmountUsed || 0,
     customerAdvanceStats: initialData?.partyId?.advanceStats || null
@@ -109,6 +105,15 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
 
   const [printData, setPrintData] = useState<any>(null);
   const [showCustomerModal, setShowCustomerModal] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = useRef(false);
+  const [creditLimitPrompt, setCreditLimitPrompt] = useState<{
+    status: string;
+    assignedLimit: number;
+    currentBalance: number;
+    currentInvoiceAmount: number;
+    projectedTotal: number;
+  } | null>(null);
 
   const handleSaveCustomer = async (newCustomerData: any) => {
     try {
@@ -124,14 +129,30 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
       const data = await res.json();
       if (data.ok) {
         const savedCustomer = data.data;
+        const custName = savedCustomer.name || savedCustomer.companyName || "";
+        const isWalkInNew = isWalkInParty({ name: custName, companyName: custName, partyId: savedCustomer._id });
         setFormData(prev => ({
           ...prev,
           customerId: savedCustomer._id,
-          customerName: savedCustomer.name,
+          customerName: custName,
           customerCode: savedCustomer.code,
           customerAddress: savedCustomer.address,
           customerTelephone: savedCustomer.phone,
-          customerBalance: 0
+          customerBalance: 0,
+          customerCreditLimit: savedCustomer.creditLimit || 0,
+          ...(isWalkInNew
+            ? {
+                isOnCredit: false,
+                paymentMethod: "Cash",
+                paymentAccountId: "cash",
+                termsOfPayment: "Cash",
+              }
+            : {
+                paymentMethod: "Credit",
+                paymentAccountId: "credit",
+                termsOfPayment: "Credit on Bill",
+                amountReceived: 0,
+              })
         }));
         alert("Customer created and selected successfully!");
         fetchData();
@@ -219,27 +240,28 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
         banksRes.json()
       ]);
       if (itemsData.ok) setAvailableItems(itemsData.data);
-      if (partiesData.ok) {
-        // Exclude deleted/inactive customers
-        const activeCustomers = partiesData.data.filter((p: any) => 
-          p.type === "Customer" && 
-          p.status?.toLowerCase() === "active" && 
-          !p.isDeleted && 
-          !p.deleted
-        );
+      let resolvedParties: any[] = partiesData.ok && Array.isArray(partiesData.data) ? partiesData.data : [];
+      if (resolvedParties.length === 0) {
+        try {
+          const { offlineDB } = await import("@/lib/dexie");
+          resolvedParties = await offlineDB.parties.toArray();
+        } catch {}
+      }
+      if (resolvedParties.length > 0) {
+        const activeCustomers = resolvedParties.filter(isActiveCustomer);
         setCustomers(activeCustomers);
         setAllCustomers(activeCustomers);
 
         // Only set default customer on initial load of a new invoice
         if (!initialData?._id && !isInitializedRef.current) {
           const defaultCust = activeCustomers.find((c: any) => 
-            c.name.toLowerCase().includes("walk-in")
+            String(c.name || c.companyName || "").toLowerCase().includes("walk-in")
           );
           if (defaultCust) {
             setFormData(prev => ({
               ...prev,
               customerId: defaultCust._id,
-              customerName: defaultCust.name,
+              customerName: defaultCust.name || defaultCust.companyName,
               customerCode: defaultCust.code,
               customerAddress: defaultCust.address || "",
               customerTelephone: defaultCust.phone || "",
@@ -299,6 +321,8 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
         carService: initialData.carService !== undefined ? initialData.carService : prev.carService,
         carServiceDiscount: initialData.carServiceDiscount !== undefined ? initialData.carServiceDiscount : prev.carServiceDiscount,
         amountReceived: initialData.amountReceived !== undefined ? initialData.amountReceived : prev.amountReceived,
+        paymentAccountId: initialData.paymentAccountId || (initialData.bankId ? String(initialData.bankId) : (initialData.isCreditBill || initialData.paymentMethod === "Credit" ? "credit" : "cash")),
+        paymentMethod: initialData.paymentMethod || (initialData.isCreditBill ? "Credit" : "Cash"),
         useAdvance: initialData.useAdvance !== undefined ? initialData.useAdvance : prev.useAdvance,
         advanceAmountUsed: initialData.advanceAmountUsed !== undefined ? initialData.advanceAmountUsed : prev.advanceAmountUsed,
         customerAdvanceStats: initialData.partyId?.advanceStats || prev.customerAdvanceStats
@@ -306,31 +330,12 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
     }
   }, [initialData]);
 
-  // Debounced search for customers when user types
+  // Keep customers synced cleanly without per-keystroke network latency (works 0ms online & offline)
   useEffect(() => {
-    if (!showCustomerSearch) return;
-    
-    const query = formData.customerName;
-    if (!query) {
+    if (allCustomers.length > 0) {
       setCustomers(allCustomers);
-      return;
     }
-    const delay = 200;
-    
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/parties/search?q=${encodeURIComponent(query)}`);
-        const json = await res.json();
-        if (json.ok) {
-          setCustomers(json.data);
-        }
-      } catch (e) {
-        console.error("Error searching customers:", e);
-      }
-    }, delay);
-    
-    return () => clearTimeout(timer);
-  }, [formData.customerName, showCustomerSearch, allCustomers]);
+  }, [allCustomers]);
 
   useEffect(() => {
     if (allCustomers.length > 0 && formData.customerId) {
@@ -506,6 +511,8 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
       carService: inv.carService || 0,
       carServiceDiscount: inv.carServiceDiscount || 0,
       amountReceived: inv.amountReceived || 0,
+      paymentAccountId: inv.paymentAccountId || "cash",
+      paymentMethod: inv.paymentMethod || "Cash",
       useAdvance: inv.useAdvance || false,
       advanceAmountUsed: inv.advanceAmountUsed || 0,
       customerAdvanceStats: inv.partyId?.advanceStats || null
@@ -550,8 +557,11 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
 
   const displayedCustomers = useMemo(() => {
     if (!showCustomerSearch) return [];
-    return customers;
-  }, [showCustomerSearch, customers]);
+    // When a customer is already selected (user hasn't typed a new query yet), show browsable list;
+    // the moment user types even 1 letter (customerId becomes ""), rank name matches A-Z immediately!
+    const searchQuery = formData.customerId ? "" : formData.customerName;
+    return rankAndFilterCustomers(allCustomers.length > 0 ? allCustomers : customers, searchQuery, 500);
+  }, [showCustomerSearch, formData.customerId, formData.customerName, allCustomers, customers]);
 
   useEffect(() => {
     setActiveCustomerIndex(0);
@@ -611,17 +621,7 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
       e.preventDefault();
       const selected = displayedCustomers[activeCustomerIndex];
       if (selected) {
-        setFormData(prev => ({
-          ...prev,
-          customerId: selected._id,
-          customerName: selected.name,
-          customerCode: selected.code,
-          customerAddress: selected.address || "",
-          customerTelephone: selected.phone || "",
-          customerBalance: selected.balance || 0,
-          customerCreditLimit: selected.creditLimit || 0
-        }));
-        setShowCustomerSearch(false);
+        selectCustomer(selected);
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -736,33 +736,165 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
     const calculated = subTotalAmount + serviceAmt - serviceDisc - addDisc;
     return Math.max(0, calculated);
   }, [subTotalAmount, formData.carService, formData.carServiceDiscount, formData.additionalDiscount]);
-  const balanceAmount = netTotal - Number(formData.amountReceived) - (formData.useAdvance ? Number(formData.advanceAmountUsed) : 0);
+  
+  const custNameLower = (formData.customerName || "").toLowerCase().trim();
+  const isWalkInCustomer =
+    custNameLower.includes("walk-in") ||
+    custNameLower.includes("walking") ||
+    custNameLower.includes("walk in") ||
+    (!formData.customerId && custNameLower === "");
 
-  const handleSave = useCallback(async (status: string) => {
-    if (formData.isOnCredit && (!formData.customerId || formData.customerName.toLowerCase().includes("walk-in"))) {
+  const selectCustomer = useCallback((selected: any) => {
+    const custName = selected.name || selected.companyName || "";
+    const isWalkIn = isWalkInParty({
+      name: custName,
+      companyName: custName,
+      partyId: selected._id || selected.id,
+    });
+    setFormData(prev => ({
+      ...prev,
+      customerId: selected._id || selected.id,
+      customerName: custName,
+      customerCode: selected.code || "",
+      customerAddress: selected.address || selected.city || "",
+      customerTelephone: selected.phone || selected.mobile || "",
+      customerBalance: selected.balance || 0,
+      customerCreditLimit: selected.creditLimit || 0,
+      customerAdvanceStats: selected.advanceStats || null,
+      // Walk-in defaults to Cash (full payment); credit/named customers default to Credit with 0 paid (never auto-cash/auto-paid)
+      ...(isWalkIn
+        ? {
+            isOnCredit: false,
+            paymentMethod: "Cash",
+            paymentAccountId: "cash",
+            termsOfPayment: "Cash",
+            amountReceived: netTotal,
+          }
+        : {
+            paymentMethod: "Credit",
+            paymentAccountId: "credit",
+            termsOfPayment: "Credit on Bill",
+            amountReceived: 0,
+          }),
+    }));
+    setShowCustomerSearch(false);
+  }, [netTotal]);
+
+  const balanceAmount = isWalkInCustomer 
+    ? 0 
+    : Math.max(0, netTotal - Number(formData.amountReceived) - (formData.useAdvance ? Number(formData.advanceAmountUsed) : 0));
+
+  useEffect(() => {
+    if (isWalkInCustomer && !formData.isOnCredit && netTotal > 0) {
+      setFormData(prev => {
+        if (Number(prev.amountReceived) !== netTotal) {
+          return { ...prev, amountReceived: netTotal };
+        }
+        return prev;
+      });
+    }
+  }, [netTotal, isWalkInCustomer, formData.isOnCredit]);
+
+  const handleSave = useCallback(async (status: string, bypassCreditCheck = false) => {
+    if (isSavingRef.current || isSaving) return;
+
+    const typedNameLower = (formData.customerName || "").toLowerCase().trim();
+    const isWalkIn =
+      typedNameLower.includes("walk-in") ||
+      typedNameLower.includes("walking") ||
+      typedNameLower.includes("walk in") ||
+      (!formData.customerId && typedNameLower === "");
+
+    if (!isWalkIn && !formData.customerId && typedNameLower !== "") {
+      alert("Please select a customer from the search dropdown list.");
+      return;
+    }
+
+    const explicitCreditFlag = Boolean(
+      formData.isOnCredit ||
+      formData.paymentMethod === "Credit" ||
+      String(formData.termsOfPayment || "").toLowerCase().includes("credit")
+    );
+
+    if (explicitCreditFlag && isWalkIn) {
       alert("Customer selection is required for credit sales. Credit sales cannot be made to Walk-in Cash Customer.");
       return;
     }
 
-    const outstanding = netTotal - Number(formData.amountReceived) - (formData.useAdvance ? Number(formData.advanceAmountUsed) : 0);
-    if (outstanding < 0) {
+    const amountReceivedToSave = isWalkIn ? netTotal : (Number(formData.amountReceived) || 0);
+    const outstanding = netTotal - amountReceivedToSave - (formData.useAdvance ? Number(formData.advanceAmountUsed) : 0);
+    if (outstanding < -0.01) {
       alert("Payment cannot exceed the invoice amount. Outstanding cannot become negative.");
       return;
     }
 
-    const payload = {
-      ...initialData,
+    // Credit Limit Check for Registered Customers (Yes / No Confirmation Popup)
+    if (!bypassCreditCheck && !isWalkIn && status !== "cancelled") {
+      const assignedLimit = Number(formData.customerCreditLimit) || 0;
+      if (assignedLimit > 0) {
+        const existingSavedDue =
+          currentInvoiceId && initialData
+            ? Math.max(
+                0,
+                (Number(initialData.totalAmount) || 0) -
+                  (Number(initialData.amountReceived) || 0) -
+                  (initialData.useAdvance ? Number(initialData.advanceAmountUsed) || 0 : 0)
+              )
+            : 0;
+        const currentBalance = Math.max(0, (Number(formData.customerBalance) || 0) - existingSavedDue);
+        const currentInvoiceAmount = Math.max(0, outstanding);
+        const projectedTotal = currentBalance + currentInvoiceAmount;
+
+        if (projectedTotal > assignedLimit && (currentInvoiceAmount > 0 || explicitCreditFlag)) {
+          setCreditLimitPrompt({
+            status,
+            assignedLimit,
+            currentBalance,
+            currentInvoiceAmount,
+            projectedTotal,
+          });
+          return;
+        }
+      }
+    }
+
+    const hasBankAcc = Boolean(
+      formData.paymentAccountId &&
+      formData.paymentAccountId !== "cash" &&
+      formData.paymentAccountId !== "credit"
+    );
+    const hasUnpaidBalance = !isWalkIn && outstanding > 0.01;
+    // Registered customer with 0 received is always Credit unless explicitly settled in full via Cash/Bank
+    const isCreditBillEffective = hasUnpaidBalance || (explicitCreditFlag && !isWalkIn);
+    const finalPaymentMethod = isWalkIn
+      ? (hasBankAcc ? "Bank" : "Cash")
+      : (hasUnpaidBalance && amountReceivedToSave <= 0) || explicitCreditFlag
+        ? "Credit"
+        : (hasBankAcc ? "Bank" : "Cash");
+    const finalPaymentAccountId =
+      finalPaymentMethod === "Credit" ? "credit" : (formData.paymentAccountId || "cash");
+    const finalStatus =
+      status === "posted" && netTotal > 0 && (isWalkIn || outstanding <= 0.01)
+        ? "paid"
+        : status;
+
+    const payload: any = {
+      ...(initialData && currentInvoiceId ? initialData : {}),
       invoiceNo: formData.serialNo,
       type: "sale",
       date: formData.date || new Date().toISOString(),
+      createdAt: initialData?.createdAt || new Date().toISOString(),
       partyId: formData.customerId || null,
       partyName: formData.customerName || "Walk-in Customer",
       customerName: formData.customerName || "Walk-in Customer",
       regNo: formData.vehicleNo,
       vehicleNo: formData.vehicleNo,
       rangeKms: formData.rangeKms,
-      paymentTerms: formData.termsOfPayment,
-      isCreditBill: formData.isOnCredit,
+      paymentTerms:
+        finalPaymentMethod === "Credit"
+          ? (String(formData.termsOfPayment || "").toLowerCase().includes("credit") ? formData.termsOfPayment : "Credit on Bill")
+          : (formData.termsOfPayment || finalPaymentMethod),
+      isCreditBill: isCreditBillEffective,
       startKms: formData.startKms,
       endKms: formData.endKms,
       oilGaugeLimit: formData.oilGaugeLimit,
@@ -785,12 +917,20 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
       carService: Number(formData.carService) || 0,
       carServiceDiscount: Number(formData.carServiceDiscount) || 0,
       totalAmount: netTotal || 0,
-      amountReceived: Number(formData.amountReceived) || 0,
-      status: status,
+      amountReceived: amountReceivedToSave,
+      paymentAccountId: finalPaymentAccountId,
+      paymentMethod: finalPaymentMethod,
+      bankName: (finalPaymentMethod === "Bank" && hasBankAcc)
+        ? (banks.find((b: any) => String(b._id || b.id) === String(formData.paymentAccountId))?.name || "Bank")
+        : "",
+      bankId: (finalPaymentMethod === "Bank" && hasBankAcc) ? formData.paymentAccountId : null,
+      status: finalStatus,
       useAdvance: formData.useAdvance,
       advanceAmountUsed: formData.useAdvance ? Number(formData.advanceAmountUsed) : 0
     };
 
+    isSavingRef.current = true;
+    setIsSaving(true);
     try {
       const res = await fetch(currentInvoiceId ? `/api/invoices/${currentInvoiceId}` : "/api/invoices", {
         method: currentInvoiceId ? "PUT" : "POST",
@@ -798,6 +938,15 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
         body: JSON.stringify(payload)
       });
       if (res.ok) {
+        const json = await res.json().catch(() => null);
+        const savedRecord = json?.data || { _id: currentInvoiceId || payload.invoiceNo, ...payload };
+        if (!currentInvoiceId && (savedRecord?._id || savedRecord?.id)) {
+          setCurrentInvoiceId(String(savedRecord._id || savedRecord.id));
+        }
+        window.dispatchEvent(new Event("dashboard-refresh"));
+        if (onSaveSuccess) {
+          onSaveSuccess(savedRecord);
+        }
         alert("Sale Invoice saved successfully!");
         if (confirm("Do you want to print the receipt?")) {
           setPrintData({
@@ -818,6 +967,7 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
             amountReceived: payload.amountReceived || 0,
             previousBalance: formData.customerBalance || 0,
             availableAdvance: formData.customerAdvanceStats?.availableAdvance || (Number(formData.customerBalance || 0) < 0 ? Math.abs(Number(formData.customerBalance)) : 0),
+            paymentMethod: payload.paymentMethod === "Credit" ? "Credit / Khata" : (payload.paymentMethod === "Bank" ? `Bank (${payload.bankName || "Digital"})` : "Cash"),
             lines: items.filter(l => l.itemId).map(l => ({
               description: l.description,
               cartons: l.cartons || 0,
@@ -842,8 +992,11 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
     } catch (e: any) { 
       console.error(e); 
       alert("Error occurred while saving: " + e.message);
+    } finally {
+      isSavingRef.current = false;
+      setIsSaving(false);
     }
-  }, [formData, items, grossTotal, netTotal, initialData, currentInvoiceId, onClose]);
+  }, [formData, items, grossTotal, netTotal, initialData, currentInvoiceId, onClose, isSaving, banks, onSaveSuccess]);
 
   const selectedItemDetails = useMemo(() => {
     if (previewItemId) return availableItems.find(i => i._id === previewItemId) || null;
@@ -859,11 +1012,12 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
         return;
       }
       try {
-        const res = await fetch(`/api/invoices?type=sale`);
+        const res = await fetch(`/api/invoices?type=sale&paginated=1&limit=100`);
         const data = await res.json();
         if (data.ok) {
+          const list = Array.isArray(data.data?.items) ? data.data.items : (Array.isArray(data.data) ? data.data : []);
           const records: any[] = [];
-          data.data.forEach((inv: any) => {
+          list.forEach((inv: any) => {
             const line = inv.lines?.find((l: any) => (l.itemId?._id || l.itemId) === selectedItemDetails._id);
             if (line) {
               const qtyParts = [];
@@ -891,72 +1045,99 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === 's') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        handleSave("posted");
+        if (!isSavingRef.current && !isSaving) {
+          handleSave("posted");
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSave]);
+  }, [handleSave, isSaving]);
 
 
 
   return (
-    <div className="flex flex-col h-screen bg-[#f3f4f6] text-[#333] font-sans overflow-hidden">
-      {/* Top Toolbar */}
-      <div className="bg-[#e5e7eb] border-b border-[#cbd5e1] p-1 flex items-center gap-1 shadow-sm overflow-x-auto no-scrollbar">
-        <ToolbarButton icon={<Plus size={16} />} label="New Customer" onClick={() => setShowCustomerModal(true)} />
-        <ToolbarButton icon={<Package size={16} />} label="New Item" />
-        <div className="w-[1px] h-6 bg-[#cbd5e1] mx-1" />
-        <ToolbarButton icon={<PlusCircle size={16} />} label="Add" onClick={addItem} />
-        <ToolbarButton icon={<Save size={16} className="text-blue-600" />} label="Save (Ctrl+S)" onClick={() => handleSave("posted")} />
-        <ToolbarButton icon={<X size={16} className="text-red-600" />} label="Cancel" onClick={onClose} />
-        <ToolbarButton icon={<Trash2 size={16} />} label="Delete" />
+    <div className="flex flex-col h-[calc(100vh-4.5rem)] max-h-[calc(100vh-4.5rem)] bg-[#f3f4f6] dark:bg-[#0F172A] text-[#333] dark:text-[#E2E8F0] font-sans overflow-hidden rounded-xl border border-slate-200 dark:border-[#334155]">
+      {/* Clean Top Action Bar (Cancel, Save Draft, Save & Post) */}
+      <div className="bg-white dark:bg-[#1E293B] border-b border-[#cbd5e1] dark:border-[#334155] px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 shadow-sm">
+        <div className="flex items-center gap-3">
+          <h2 className="text-base sm:text-lg font-black text-slate-800 dark:text-[#F8FAFC] uppercase tracking-wide">
+            SALE INVOICES
+          </h2>
+          <span className="px-3 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-widest border-rose-500/60 bg-rose-500/10 text-rose-500 dark:text-rose-400">
+            {formData.status.toUpperCase()}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSaving}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#334155] bg-slate-100 dark:bg-[#243247] hover:bg-slate-200 dark:hover:bg-[#2B3A52] text-slate-700 dark:text-[#E2E8F0] text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+          >
+            <X size={14} className="text-rose-500" />
+            <span>Cancel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => !isSaving && handleSave("draft")}
+            disabled={isSaving}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-600/90 hover:bg-amber-600 text-white text-xs font-bold transition-all shadow-sm cursor-pointer disabled:opacity-50"
+          >
+            <Save size={14} />
+            <span>{isSaving ? "Saving..." : "Save Draft"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => !isSaving && handleSave("posted")}
+            disabled={isSaving}
+            className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#22C55E] hover:bg-emerald-600 text-white text-xs font-black transition-all shadow-md shadow-emerald-900/20 cursor-pointer disabled:opacity-50"
+          >
+            <CheckCircle2 size={14} />
+            <span>{isSaving ? "Saving..." : "Save & Post"}</span>
+          </button>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto visible-scrollbar p-4 space-y-4">
         <div className="grid grid-cols-12 gap-4">
           {/* Left Panel */}
-          <div className="col-span-12 lg:col-span-7 bg-white p-4 rounded border border-[#cbd5e1] shadow-sm space-y-3">
-            <div className="flex items-center justify-between border-b pb-2 mb-2">
-              <h2 className="text-xl font-bold text-slate-700 uppercase">SALE INVOICES</h2>
-              <div className="px-4 py-1 rounded-full border-2 text-xs font-black uppercase tracking-widest border-red-500 text-red-500">
-                {formData.status.toUpperCase()}
-              </div>
-            </div>
+          <div className="col-span-12 lg:col-span-7 bg-white dark:bg-[#1E293B] p-4 rounded-xl border border-[#cbd5e1] dark:border-[#334155] shadow-sm space-y-3">
 
-            <div className="grid grid-cols-2 gap-x-8 gap-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3">
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-bold w-24">Serial No</label>
-                  <div className="flex items-center flex-1 border border-[#cbd5e1] rounded overflow-hidden">
-                    <button className="px-2 bg-slate-100 hover:bg-slate-200 border-r"><ChevronLeft size={14}/></button>
-                    <input type="text" value={formData.serialNo} className="flex-1 text-center font-bold text-blue-600 outline-none" readOnly />
-                    <button className="px-2 bg-slate-100 hover:bg-slate-200 border-l"><ChevronRight size={14}/></button>
+                  <label className="text-xs font-bold w-24 dark:text-[#94A3B8]">Serial No</label>
+                  <div className="flex items-center flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] rounded overflow-hidden">
+                    <button type="button" className="px-2 bg-slate-100 dark:bg-[#2B3A52] hover:bg-slate-200 dark:hover:bg-[#334155] border-r dark:border-[#334155] dark:text-[#94A3B8]"><ChevronLeft size={14}/></button>
+                    <input type="text" value={formData.serialNo} className="flex-1 text-center font-bold text-blue-600 dark:text-[#38BDF8] bg-transparent outline-none" readOnly />
+                    <button type="button" className="px-2 bg-slate-100 dark:bg-[#2B3A52] hover:bg-slate-200 dark:hover:bg-[#334155] border-l dark:border-[#334155] dark:text-[#94A3B8]"><ChevronRight size={14}/></button>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-bold w-24">Date</label>
-                  <input type="date" value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs outline-none" />
+                  <label className="text-xs font-bold w-24 dark:text-[#94A3B8]">Date</label>
+                  <input type="date" value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs outline-none" />
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-bold w-24">Invoice Type</label>
-                  <select value={formData.invoiceType} onChange={e => setFormData({...formData, invoiceType: e.target.value})} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs outline-none">
+                  <label className="text-xs font-bold w-24 dark:text-[#94A3B8]">Invoice Type</label>
+                  <select value={formData.invoiceType} onChange={e => setFormData({...formData, invoiceType: e.target.value})} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs outline-none">
                     <option>Sale Invoice</option>
                     <option>Credit Note</option>
                   </select>
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-bold w-24">Vehicle No</label>
-                  <input type="text" value={formData.vehicleNo} onChange={e => setFormData({...formData, vehicleNo: e.target.value})} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs outline-none" />
+                  <label className="text-xs font-bold w-24 dark:text-[#94A3B8]">Vehicle No</label>
+                  <input type="text" value={formData.vehicleNo} onChange={e => setFormData({...formData, vehicleNo: e.target.value})} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs outline-none" />
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-bold w-24">Range KMs</label>
-                  <input type="number" value={formData.rangeKms} onChange={e => { const range = Math.max(0, Number(e.target.value) || 0); setFormData({...formData, rangeKms: range, endKms: formData.startKms + range}); }} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs outline-none" />
+                  <label className="text-xs font-bold w-24 dark:text-[#94A3B8]">Range KMs</label>
+                  <input type="number" value={formData.rangeKms} onChange={e => { const range = Math.max(0, Number(e.target.value) || 0); setFormData({...formData, rangeKms: range, endKms: formData.startKms + range}); }} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs outline-none" />
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-bold w-24">Payment Terms</label>
+                  <label className="text-xs font-bold w-24 dark:text-[#94A3B8]">Payment Terms</label>
                   <input 
                     type="text" 
                     value={formData.termsOfPayment} 
@@ -984,13 +1165,13 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
                         }));
                       }
                     }} 
-                    className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs outline-none" 
+                    className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs outline-none" 
                   />
                 </div>
               </div>
 
               <div className="space-y-2">
-                <div className="flex flex-wrap gap-4 border-b pb-2">
+                <div className="flex flex-wrap gap-4 border-b dark:border-[#334155] pb-2 dark:text-[#E2E8F0]">
                   <label className="flex items-center gap-2 text-xs font-bold"><input type="checkbox" checked={formData.isCancelled} onChange={e => setFormData({...formData, isCancelled: e.target.checked})} /> Cancel</label>
                   <label className="flex items-center gap-2 text-xs font-bold"><input type="radio" checked={formData.isWholesale} onChange={() => handlePriceTypeChange(true)} /> Whole Sale</label>
                   <label className="flex items-center gap-2 text-xs font-bold"><input type="radio" checked={formData.isRetail} onChange={() => handlePriceTypeChange(false)} /> Retail</label>
@@ -1003,7 +1184,10 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
                         setFormData({
                           ...formData, 
                           isOnCredit: nextOnCredit,
-                          termsOfPayment: nextOnCredit ? "Credit on Bill" : "Cash"
+                          termsOfPayment: nextOnCredit ? "Credit on Bill" : "Cash",
+                          paymentMethod: nextOnCredit ? "Credit" : "Cash",
+                          paymentAccountId: nextOnCredit ? "credit" : "cash",
+                          amountReceived: nextOnCredit ? 0 : netTotal
                         });
                         setItems(prev => prev.map(i => {
                           const item = availableItems.find(ai => ai._id === i.itemId);
@@ -1025,15 +1209,15 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
                 </div>
                 <div className="grid grid-cols-2 gap-2 pt-2">
                   <div className="space-y-2">
-                    <div className="flex items-center gap-2"><label className="text-[10px] font-black w-20">Start KMs</label><input type="number" value={formData.startKms} onChange={e => { const start = Math.max(0, Number(e.target.value) || 0); setFormData({...formData, startKms: start, endKms: start + formData.rangeKms}); }} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs" /></div>
-                    <div className="flex items-center gap-2"><label className="text-[10px] font-black w-20">End KMs</label><input type="number" value={formData.endKms} onChange={e => { const end = Math.max(0, Number(e.target.value) || 0); setFormData({...formData, endKms: end, rangeKms: Math.max(0, end - formData.startKms)}); }} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs" /></div>
-                    <div className="flex items-center gap-2"><label className="text-[10px] font-black w-20">Limit</label><input type="number" value={formData.oilGaugeLimit} onChange={e => setFormData({...formData, oilGaugeLimit: Number(e.target.value)})} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs" /></div>
+                    <div className="flex items-center gap-2"><label className="text-[10px] font-black w-20 dark:text-[#94A3B8]">Start KMs</label><input type="number" value={formData.startKms} onChange={e => { const start = Math.max(0, Number(e.target.value) || 0); setFormData({...formData, startKms: start, endKms: start + formData.rangeKms}); }} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs" /></div>
+                    <div className="flex items-center gap-2"><label className="text-[10px] font-black w-20 dark:text-[#94A3B8]">End KMs</label><input type="number" value={formData.endKms} onChange={e => { const end = Math.max(0, Number(e.target.value) || 0); setFormData({...formData, endKms: end, rangeKms: Math.max(0, end - formData.startKms)}); }} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs" /></div>
+                    <div className="flex items-center gap-2"><label className="text-[10px] font-black w-20 dark:text-[#94A3B8]">Limit</label><input type="number" value={formData.oilGaugeLimit} onChange={e => setFormData({...formData, oilGaugeLimit: Number(e.target.value)})} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs" /></div>
                   </div>
                   <div className="flex flex-col justify-end">
-                    <div className="text-[10px] font-black text-slate-400 mb-1">Income Account</div>
-                    <div className="flex border border-[#cbd5e1] rounded overflow-hidden">
-                      <input type="text" value={formData.incomeAccountId} className="w-20 bg-slate-50 px-2 py-1 text-[10px] font-bold border-r" readOnly />
-                      <select className="flex-1 bg-white px-2 py-1 text-[10px] font-bold outline-none"><option>Sales</option></select>
+                    <div className="text-[10px] font-black text-slate-400 dark:text-[#94A3B8] mb-1">Income Account</div>
+                    <div className="flex border border-[#cbd5e1] dark:border-[#334155] rounded overflow-hidden">
+                      <input type="text" value={formData.incomeAccountId} className="w-20 bg-slate-50 dark:bg-[#243247] dark:text-[#38BDF8] px-2 py-1 text-[10px] font-bold border-r dark:border-[#334155]" readOnly />
+                      <select className="flex-1 bg-white dark:bg-[#243247] dark:text-[#F8FAFC] px-2 py-1 text-[10px] font-bold outline-none"><option>Sales</option></select>
                     </div>
                   </div>
                 </div>
@@ -1041,19 +1225,24 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
             </div>
           </div>
 
-          {/* Right Panel */}
-          <div className="col-span-12 lg:col-span-5 bg-[#fefce8] p-4 rounded border border-[#eab308] shadow-sm relative overflow-hidden">
-             <div className="absolute top-0 right-0 p-2 text-yellow-600 opacity-20"><User size={64}/></div>
-             <h3 className="text-xs font-black text-yellow-800 uppercase tracking-widest mb-4 border-b border-yellow-200 pb-2">Customer Panel</h3>
+          {/* Right Panel (Customer Panel) */}
+          <div className="col-span-12 lg:col-span-5 bg-[#fefce8] dark:bg-[#1E293B] p-4 rounded-xl border border-[#eab308] dark:border-[#334155] shadow-sm relative overflow-visible">
+             <div className="absolute inset-0 overflow-hidden rounded-xl pointer-events-none">
+               <div className="absolute top-0 right-0 p-2 text-yellow-600 dark:text-[#38BDF8] opacity-15"><User size={64}/></div>
+             </div>
+             <div className="flex items-center justify-between border-b border-yellow-200 dark:border-[#334155] pb-2 mb-3">
+               <h3 className="text-xs font-black text-yellow-800 dark:text-[#94A3B8] uppercase tracking-widest">Customer Panel</h3>
+               <span className="text-[10px] font-bold text-slate-500 dark:text-[#38BDF8]">🔍 Customer Search</span>
+             </div>
              <div className="space-y-3 relative z-10">
                 <div className="flex items-center gap-3">
-                  <label className="text-xs font-bold w-16">Code</label>
+                  <label className="text-xs font-bold w-16 dark:text-[#94A3B8]">Code</label>
                   <div className="flex-1 flex gap-1">
-                    <input type="text" value={formData.customerCode} className="w-32 border border-[#eab308] rounded px-2 py-1 text-xs" readOnly />
+                    <input type="text" value={formData.customerCode} className="w-28 border border-[#eab308] dark:border-[#334155] dark:bg-[#243247] dark:text-[#38BDF8] rounded px-2 py-1 text-xs font-bold" readOnly />
                     <div className="flex-1 relative">
                        <input 
                          type="text" 
-                         placeholder="Search Customer..." 
+                         placeholder="🔍 Search Customer Name..." 
                          value={formData.customerName} 
                          onFocus={(e) => { e.target.select(); setShowCustomerSearch(true); }}
                          onChange={e => { 
@@ -1068,33 +1257,25 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
                            setShowCustomerSearch(true); 
                          }} 
                          onKeyDown={handleCustomerKeyDown}
-                         className="w-full border border-[#eab308] rounded px-2 py-1 text-xs outline-none font-bold" 
+                         className="w-full border border-[#eab308] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2.5 py-1 text-xs outline-none font-bold" 
                        />
                        {showCustomerSearch && (
                          <>
                            <div className="fixed inset-0 z-40" onClick={() => setShowCustomerSearch(false)} />
-                           <div ref={customerListRef} className="absolute top-full left-0 w-full bg-white border border-slate-200 rounded shadow-xl z-50 max-h-48 overflow-auto mt-1">
-                               {displayedCustomers.map((c, idx) => (
+                           <div ref={customerListRef} className="absolute top-full right-0 min-w-full w-72 sm:w-80 bg-white dark:bg-[#1E293B] border border-slate-200 dark:border-[#334155] rounded-lg shadow-2xl z-50 max-h-64 overflow-y-auto mt-1 visible-scrollbar">
+                               {displayedCustomers.length === 0 ? (
+                                 <div className="px-3 py-3 text-xs text-slate-500 dark:text-[#94A3B8] italic font-bold">
+                                   No customer found matching &quot;{formData.customerName}&quot;
+                                 </div>
+                               ) : displayedCustomers.map((c, idx) => (
                                  <div 
-                                   key={c._id} 
-                                   className={`px-3 py-2 text-xs cursor-pointer font-bold border-b relative z-50 transition-colors ${
-                                     idx === activeCustomerIndex ? 'bg-yellow-100 text-yellow-900' : 'hover:bg-yellow-50 text-slate-800'
+                                   key={c._id || c.id || idx} 
+                                   className={`px-3 py-2 text-xs cursor-pointer font-bold border-b last:border-b-0 dark:border-[#334155] relative z-50 transition-colors ${
+                                     idx === activeCustomerIndex ? 'bg-yellow-100 dark:bg-[#2B3A52] text-yellow-900 dark:text-[#38BDF8]' : 'hover:bg-yellow-50 dark:hover:bg-[#243247] text-slate-800 dark:text-[#E2E8F0]'
                                    }`} 
-                                   onClick={() => {
-                                     setFormData({
-                                       ...formData, 
-                                       customerId: c._id, 
-                                       customerName: c.name, 
-                                       customerCode: c.code, 
-                                       customerAddress: c.address || "", 
-                                       customerTelephone: c.phone || "", 
-                                       customerBalance: c.balance || 0,
-                                       customerCreditLimit: c.creditLimit || 0
-                                     });
-                                     setShowCustomerSearch(false);
-                                   }}
+                                   onClick={() => selectCustomer(c)}
                                  >
-                                   {c.code} - {c.name}
+                                   <div className="truncate">{c.name || c.companyName}</div>
                                  </div>
                                ))}
                            </div>
@@ -1103,30 +1284,30 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
                     </div>
                   </div>
                 </div>
-                 <div className="flex gap-3"><label className="text-xs font-bold w-16">Address</label><textarea value={formData.customerAddress} readOnly className="flex-1 border border-[#eab308] rounded px-2 py-1 text-xs h-12 resize-none bg-yellow-50/50 outline-none" /></div>
-                 <div className="flex items-center gap-3"><label className="text-xs font-bold w-16">Telephone</label><input type="text" value={formData.customerTelephone} readOnly className="flex-1 border border-[#eab308] rounded px-2 py-1 text-xs bg-yellow-50/50 outline-none" /></div>
+                 <div className="flex gap-3"><label className="text-xs font-bold w-16 dark:text-[#94A3B8]">Address</label><textarea value={formData.customerAddress} readOnly className="flex-1 border border-[#eab308] dark:border-[#334155] rounded px-2 py-1 text-xs h-11 resize-none bg-yellow-50/50 dark:bg-[#243247] dark:text-[#E2E8F0] outline-none" /></div>
+                 <div className="flex items-center gap-3"><label className="text-xs font-bold w-16 dark:text-[#94A3B8]">Telephone</label><input type="text" value={formData.customerTelephone} readOnly className="flex-1 border border-[#eab308] dark:border-[#334155] rounded px-2 py-1 text-xs bg-yellow-50/50 dark:bg-[#243247] dark:text-[#E2E8F0] outline-none" /></div>
                  <div className="grid grid-cols-2 gap-2 mb-1">
-                   <div className="flex items-center gap-2 bg-[#fef8c3] px-2 py-1 rounded border border-[#eab308]/40">
-                     <label className="text-[9px] font-black text-yellow-900 uppercase">Limit</label>
-                     <span className="flex-1 text-right text-xs font-bold text-slate-700">PKR {Math.round(formData.customerCreditLimit).toLocaleString()}</span>
+                   <div className="flex items-center gap-2 bg-[#fef8c3] dark:bg-[#243247] px-2.5 py-1.5 rounded border border-[#eab308]/40 dark:border-[#334155]">
+                     <label className="text-[9px] font-black text-yellow-900 dark:text-[#94A3B8] uppercase">Limit</label>
+                     <span className="flex-1 text-right text-xs font-bold text-slate-700 dark:text-[#22C55E]">PKR {Math.round(formData.customerCreditLimit).toLocaleString()}</span>
                    </div>
-                   <div className="flex items-center gap-2 bg-[#fef8c3] px-2 py-1 rounded border border-[#eab308]/40">
-                     <label className="text-[9px] font-black text-yellow-900 uppercase">Outstanding</label>
-                     <span className="flex-1 text-right text-xs font-bold text-rose-700">PKR {displayBalance.endsWith("Dr") ? displayBalance.replace(" Dr", "") : "0.00"}</span>
+                   <div className="flex items-center gap-2 bg-[#fef8c3] dark:bg-[#243247] px-2.5 py-1.5 rounded border border-[#eab308]/40 dark:border-[#334155]">
+                     <label className="text-[9px] font-black text-yellow-900 dark:text-[#94A3B8] uppercase">Outstanding</label>
+                     <span className="flex-1 text-right text-xs font-bold text-rose-700 dark:text-rose-400">PKR {displayBalance.endsWith("Dr") ? displayBalance.replace(" Dr", "") : "0.00"}</span>
                    </div>
                  </div>
-                 <div className="flex items-center gap-3 bg-yellow-100 p-2 rounded">
-                   <label className="text-xs font-black text-yellow-900 w-16 uppercase">Balance</label>
-                   <div className="flex-1 text-right text-lg font-black text-rose-600 font-mono">
+                 <div className="flex items-center gap-3 bg-yellow-100 dark:bg-[#2B3A52] p-2.5 rounded border border-transparent dark:border-[#334155]">
+                   <label className="text-xs font-black text-yellow-900 dark:text-[#94A3B8] w-16 uppercase">Balance</label>
+                   <div className="flex-1 text-right text-lg font-black text-rose-600 dark:text-[#38BDF8] font-mono">
                      {displayBalance}
                    </div>
                  </div>
                  {/* Previous Invoices Button */}
-                 <div className="flex justify-end pt-2">
+                 <div className="flex justify-end pt-1">
                    <button
                      type="button"
                      onClick={() => setShowPrevInvoicesModal(true)}
-                     className="px-3 py-1.5 bg-yellow-600 hover:bg-yellow-700 text-white text-[10px] font-black uppercase tracking-wider rounded transition-all shadow-sm"
+                     className="px-3.5 py-1.5 bg-yellow-600 dark:bg-[#243247] hover:bg-yellow-700 dark:hover:bg-[#334155] border border-transparent dark:border-[#334155] text-white dark:text-[#F8FAFC] text-[10px] font-black uppercase tracking-wider rounded-lg transition-all shadow-sm cursor-pointer"
                    >
                      Previous Invoices
                    </button>
@@ -1136,30 +1317,30 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
         </div>
 
         <div className="grid grid-cols-12 gap-4">
-          <div className="col-span-12 lg:col-span-9 bg-white border border-[#cbd5e1] rounded shadow-sm flex flex-col min-h-[300px] overflow-hidden">
-             <div className="flex-1 overflow-auto">
+          <div className="col-span-12 lg:col-span-9 bg-white dark:bg-[#1E293B] border border-[#cbd5e1] dark:border-[#334155] rounded-xl shadow-sm flex flex-col min-h-[300px] overflow-hidden">
+             <div className="flex-1 overflow-auto visible-scrollbar">
                 <table className="w-full text-left border-collapse min-w-[1000px]">
-                  <thead className="sticky top-0 bg-[#f8fafc] z-20 border-b border-[#cbd5e1]">
+                  <thead className="sticky top-0 bg-[#f8fafc] dark:bg-[#243247] z-20 border-b border-[#cbd5e1] dark:border-[#334155]">
                     <tr>
-                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 uppercase border-r w-32">Item Code</th>
-                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 uppercase border-r min-w-[200px]">Description</th>
-                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 uppercase border-r w-24 text-right">Purchase Price</th>
-                      <th className="px-2 py-2 text-[10px] font-black text-slate-500 uppercase border-r w-20 text-center">Ctns</th>
-                      <th className="px-2 py-2 text-[10px] font-black text-slate-500 uppercase border-r w-20 text-center">Gals</th>
-                      <th className="px-2 py-2 text-[10px] font-black text-slate-500 uppercase border-r w-20 text-center">Ltrs</th>
-                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 uppercase border-r w-24 text-right">Rate Ctn</th>
-                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 uppercase border-r w-28 text-right">Gross Amt</th>
-                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 uppercase border-r w-16 text-center">Disc%</th>
-                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 uppercase border-r w-24 text-right">Discount</th>
-                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 uppercase w-28 text-right">Net Amount</th>
+                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] w-32">🔍 Item Code</th>
+                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] min-w-[200px]">Description</th>
+                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] w-24 text-right">Purchase Price</th>
+                      <th className="px-2 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] w-20 text-center">Ctns</th>
+                      <th className="px-2 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] w-20 text-center">Gals</th>
+                      <th className="px-2 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] w-20 text-center">Ltrs</th>
+                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] w-24 text-right">Rate Ctn</th>
+                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] w-28 text-right">Gross Amt</th>
+                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] w-16 text-center">Disc%</th>
+                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase border-r dark:border-[#334155] w-24 text-right">Discount</th>
+                      <th className="px-3 py-2 text-[10px] font-black text-slate-500 dark:text-[#94A3B8] uppercase w-28 text-right">Net Amount</th>
                       <th className="w-10"></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody className="divide-y dark:divide-[#334155]">
                     {items.map((line) => {
                       return (
-                      <tr key={line.id} className={`group ${selectedLineId === line.id ? 'bg-blue-50' : 'hover:bg-slate-50'}`} onClick={() => setSelectedLineId(line.id)}>
-                        <td className="p-0 border-r relative">
+                      <tr key={line.id} className={`group ${selectedLineId === line.id ? 'bg-blue-50 dark:bg-[#2B3A52]' : 'hover:bg-slate-50 dark:bg-[#1E293B] dark:hover:bg-[#243247]'}`} onClick={() => setSelectedLineId(line.id)}>
+                        <td className="p-0 border-r dark:border-[#334155] relative">
                           <ItemSearchInput
                             value={line.itemCode || ""}
                             availableItems={availableItems}
@@ -1170,51 +1351,51 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
                             onActiveItemChange={(activeItem) => {
                               setPreviewItemId(activeItem ? activeItem._id : null);
                             }}
-                            placeholder="Search..."
+                            placeholder="🔍 Search..."
                             className="px-3"
                           />
                         </td>
-                        <td className="px-3 py-2 text-xs font-medium border-r">{line.description}</td>
-                        <td className="px-3 py-2 text-xs font-black text-right border-r font-mono bg-slate-50">
+                        <td className="px-3 py-2 text-xs font-medium border-r dark:border-[#334155] dark:text-[#F8FAFC]">{line.description}</td>
+                        <td className="px-3 py-2 text-xs font-black text-right border-r dark:border-[#334155] font-mono bg-slate-50 dark:bg-[#243247] dark:text-[#94A3B8]">
                           {Math.round(availableItems.find(ai => ai._id === line.itemId)?.purchaseRate || 0).toLocaleString()}
                         </td>
-                        <td className="p-0 border-r"><input type="number" step="any" value={line.cartons} onChange={e => updateItem(line.id, "cartons", e.target.value === "" ? 0 : Number(e.target.value))} className="w-full px-2 py-2 text-xs font-black text-center outline-none bg-transparent" /></td>
-                        <td className="p-0 border-r"><input type="number" step="any" value={line.gallons} onChange={e => updateItem(line.id, "gallons", e.target.value === "" ? 0 : Number(e.target.value))} className="w-full px-2 py-2 text-xs font-black text-center outline-none bg-transparent" /></td>
-                        <td className="p-0 border-r"><input type="number" step="any" value={line.liters} onChange={e => updateItem(line.id, "liters", e.target.value === "" ? 0 : Number(e.target.value))} className="w-full px-2 py-2 text-xs font-black text-center outline-none bg-transparent" /></td>
-                        <td className="p-0 border-r"><input type="number" step="any" value={line.ratePerCtn} onChange={e => updateItem(line.id, "ratePerCtn", parseFloat(e.target.value) || 0)} className="w-full px-3 py-2 text-xs font-black text-right outline-none bg-transparent" /></td>
-                        <td className="px-3 py-2 text-xs font-black text-right border-r font-mono">{Math.round(line.grossAmount).toLocaleString()}</td>
-                        <td className="p-0 border-r"><input type="number" value={line.discPercent} onChange={e => updateItem(line.id, "discPercent", parseFloat(e.target.value) || 0)} className="w-full px-2 py-2 text-xs font-black text-center outline-none bg-transparent" /></td>
-                        <td className="px-3 py-2 text-xs font-black text-right border-r font-mono text-rose-600">{Math.round(line.discount).toLocaleString()}</td>
-                        <td className="px-3 py-2 text-xs font-black text-right font-mono text-blue-800">{Math.round(line.netAmount).toLocaleString()}</td>
-                        <td className="p-1"><button onClick={() => removeItem(line.id)} className="p-1 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100"><Trash2 size={14}/></button></td>
+                        <td className="p-0 border-r dark:border-[#334155]"><input type="number" step="any" value={line.cartons} onChange={e => updateItem(line.id, "cartons", e.target.value === "" ? 0 : Number(e.target.value))} className="w-full px-2 py-2 text-xs font-black text-center outline-none bg-transparent dark:text-[#F8FAFC]" /></td>
+                        <td className="p-0 border-r dark:border-[#334155]"><input type="number" step="any" value={line.gallons} onChange={e => updateItem(line.id, "gallons", e.target.value === "" ? 0 : Number(e.target.value))} className="w-full px-2 py-2 text-xs font-black text-center outline-none bg-transparent dark:text-[#F8FAFC]" /></td>
+                        <td className="p-0 border-r dark:border-[#334155]"><input type="number" step="any" value={line.liters} onChange={e => updateItem(line.id, "liters", e.target.value === "" ? 0 : Number(e.target.value))} className="w-full px-2 py-2 text-xs font-black text-center outline-none bg-transparent dark:text-[#F8FAFC]" /></td>
+                        <td className="p-0 border-r dark:border-[#334155]"><input type="number" step="any" value={line.ratePerCtn} onChange={e => updateItem(line.id, "ratePerCtn", parseFloat(e.target.value) || 0)} className="w-full px-3 py-2 text-xs font-black text-right outline-none bg-transparent dark:text-[#38BDF8]" /></td>
+                        <td className="px-3 py-2 text-xs font-black text-right border-r dark:border-[#334155] font-mono dark:text-[#E2E8F0]">{Math.round(line.grossAmount).toLocaleString()}</td>
+                        <td className="p-0 border-r dark:border-[#334155]"><input type="number" value={line.discPercent} onChange={e => updateItem(line.id, "discPercent", parseFloat(e.target.value) || 0)} className="w-full px-2 py-2 text-xs font-black text-center outline-none bg-transparent dark:text-[#F8FAFC]" /></td>
+                        <td className="px-3 py-2 text-xs font-black text-right border-r dark:border-[#334155] font-mono text-rose-600 dark:text-rose-400">{Math.round(line.discount).toLocaleString()}</td>
+                        <td className="px-3 py-2 text-xs font-black text-right font-mono text-blue-800 dark:text-[#22C55E]">{Math.round(line.netAmount).toLocaleString()}</td>
+                        <td className="p-1"><button onClick={() => removeItem(line.id)} className="p-1 text-slate-300 dark:text-slate-500 hover:text-red-500 opacity-0 group-hover:opacity-100"><Trash2 size={14}/></button></td>
                       </tr>
                       );
                     })}
-                    <tr className="bg-slate-50"><td colSpan={11} className="p-2"><button onClick={addItem} className="flex items-center gap-1 text-[10px] font-black text-blue-600 uppercase"><PlusCircle size={14}/> Add New Row</button></td></tr>
+                    <tr className="bg-slate-50 dark:bg-[#243247]"><td colSpan={12} className="p-2"><button onClick={addItem} className="flex items-center gap-1 text-[10px] font-black text-blue-600 dark:text-[#38BDF8] uppercase"><PlusCircle size={14}/> Add New Row</button></td></tr>
                   </tbody>
                 </table>
              </div>
           </div>
 
-          <div className="col-span-12 lg:col-span-3 bg-[#f8fafc] border border-[#cbd5e1] rounded shadow-sm flex flex-col p-3 text-xs">
+          <div className="col-span-12 lg:col-span-3 bg-[#f8fafc] dark:bg-[#1E293B] border border-[#cbd5e1] dark:border-[#334155] rounded-xl shadow-sm flex flex-col p-3 text-xs">
              {selectedItemDetails ? (
                <div className="space-y-2">
                  <div className="flex justify-between items-start">
                    <div className="flex gap-2">
-                     <span className="text-slate-500">Selling Price PKR:</span>
-                     <span className="font-bold text-black">
+                     <span className="text-slate-500 dark:text-[#94A3B8]">Selling Price PKR:</span>
+                     <span className="font-bold text-black dark:text-[#38BDF8]">
                        {formData.isWholesale ? 
                          (selectedItemDetails.wholesaleRate || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : 
                          (selectedItemDetails.retailRate || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}
                      </span>
                    </div>
-                    <div className="flex gap-2 text-rose-600 font-bold flex-col items-end">
+                    <div className="flex gap-2 text-rose-600 dark:text-[#22C55E] font-bold flex-col items-end">
                       <div className="flex gap-2">
                         <span>Cartons:</span>
                         <span>{Number(selectedItemDetails.stockQtyCartons || 0).toFixed(2)}</span>
                       </div>
                       {selectedItemDetails.gallonsInCtn || selectedItemDetails.litersInCtn ? (
-                        <div className="text-[10px] text-slate-500 font-normal">
+                        <div className="text-[10px] text-slate-500 dark:text-[#94A3B8] font-normal">
                           ({(Number(selectedItemDetails.stockQtyCartons || 0) * (selectedItemDetails.gallonsInCtn || 0)).toFixed(1)} G / 
                            {(Number(selectedItemDetails.stockQtyCartons || 0) * (selectedItemDetails.litersInCtn || 0)).toFixed(1)} L)
                         </div>
@@ -1223,30 +1404,30 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
                  </div>
                  
                  <div className="flex gap-2">
-                   <span className="text-slate-500 w-16">Category:</span>
-                   <span className="font-bold truncate" title={selectedItemDetails.category || "N/A"}>{selectedItemDetails.category || "N/A"}</span>
+                   <span className="text-slate-500 dark:text-[#94A3B8] w-16">Category:</span>
+                   <span className="font-bold truncate dark:text-[#E2E8F0]" title={selectedItemDetails.category || "N/A"}>{selectedItemDetails.category || "N/A"}</span>
                  </div>
                  
                  <div className="flex gap-2">
-                   <span className="text-slate-500 w-16">Description:</span>
-                   <span className="font-bold truncate" title={selectedItemDetails.name}>{selectedItemDetails.name}</span>
+                   <span className="text-slate-500 dark:text-[#94A3B8] w-16">Description:</span>
+                   <span className="font-bold truncate dark:text-[#F8FAFC]" title={selectedItemDetails.name}>{selectedItemDetails.name}</span>
                  </div>
 
                  <div className="flex gap-2">
-                   <span className="text-slate-500 w-16">History:</span>
-                   <span className="font-bold truncate">{formData.customerName || "Walk-in (Cash) Customer"}</span>
+                   <span className="text-slate-500 dark:text-[#94A3B8] w-16">History:</span>
+                   <span className="font-bold truncate dark:text-[#38BDF8]">{formData.customerName || "Walk-in (Cash) Customer"}</span>
                  </div>
 
-                 <div className="mt-2 border border-[#cbd5e1] rounded bg-white overflow-hidden">
+                 <div className="mt-2 border border-[#cbd5e1] dark:border-[#334155] rounded bg-white dark:bg-[#243247] overflow-hidden">
                    <table className="w-full text-left text-[9px]">
-                     <thead className="bg-slate-100 border-b border-[#cbd5e1]">
+                     <thead className="bg-slate-100 dark:bg-[#2B3A52] border-b border-[#cbd5e1] dark:border-[#334155]">
                        <tr>
-                         <th className="p-1 font-normal text-slate-600 border-r border-[#cbd5e1]">Inv. No.</th>
-                         <th className="p-1 font-normal text-slate-600 border-r border-[#cbd5e1]">Date</th>
-                         <th className="p-1 font-normal text-slate-600 border-r border-[#cbd5e1]">Customer</th>
-                         <th className="p-1 font-normal text-slate-600 border-r border-[#cbd5e1]">Quantity</th>
-                         <th className="p-1 font-normal text-slate-600 border-r border-[#cbd5e1]">Rate</th>
-                         <th className="p-1 font-normal text-slate-600">Amount</th>
+                         <th className="p-1 font-normal text-slate-600 dark:text-[#94A3B8] border-r border-[#cbd5e1] dark:border-[#334155]">Inv. No.</th>
+                         <th className="p-1 font-normal text-slate-600 dark:text-[#94A3B8] border-r border-[#cbd5e1] dark:border-[#334155]">Date</th>
+                         <th className="p-1 font-normal text-slate-600 dark:text-[#94A3B8] border-r border-[#cbd5e1] dark:border-[#334155]">Customer</th>
+                         <th className="p-1 font-normal text-slate-600 dark:text-[#94A3B8] border-r border-[#cbd5e1] dark:border-[#334155]">Quantity</th>
+                         <th className="p-1 font-normal text-slate-600 dark:text-[#94A3B8] border-r border-[#cbd5e1] dark:border-[#334155]">Rate</th>
+                         <th className="p-1 font-normal text-slate-600 dark:text-[#94A3B8]">Amount</th>
                        </tr>
                      </thead>
                      <tbody>
@@ -1292,26 +1473,26 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
         </div>
 
         <div className="grid grid-cols-12 gap-4 pb-8">
-           <div className="col-span-12 lg:col-span-7 bg-white p-4 rounded border border-[#cbd5e1] shadow-sm space-y-4">
+           <div className="col-span-12 lg:col-span-7 bg-white dark:bg-[#1E293B] p-4 rounded-xl border border-[#cbd5e1] dark:border-[#334155] shadow-sm space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                   <div className="flex items-center gap-2"><label className="text-xs font-bold w-24">Location</label><select value={formData.locationId} onChange={e => setFormData({...formData, locationId: e.target.value})} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs">{locations.map(l => (<option key={l._id} value={l._id}>{l.name}</option>))}</select></div>
-                   <div className="flex items-center gap-2"><label className="text-xs font-bold w-24">Job No</label><input type="text" value={formData.jobNo} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs" /></div>
+                   <div className="flex items-center gap-2"><label className="text-xs font-bold w-24 dark:text-[#94A3B8]">Location</label><select value={formData.locationId} onChange={e => setFormData({...formData, locationId: e.target.value})} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs">{locations.map(l => (<option key={l._id} value={l._id}>{l.name}</option>))}</select></div>
+                   <div className="flex items-center gap-2"><label className="text-xs font-bold w-24 dark:text-[#94A3B8]">Job No</label><input type="text" value={formData.jobNo} onChange={e => setFormData({...formData, jobNo: e.target.value})} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs" /></div>
                 </div>
                 <div className="space-y-2">
-                   <div className="flex gap-2 col-span-2"><label className="text-xs font-bold w-24 pt-1">Remarks</label><textarea value={formData.remarks} onChange={e => setFormData({...formData, remarks: e.target.value})} className="flex-1 border border-[#cbd5e1] rounded px-2 py-1 text-xs h-16 resize-none" /></div>
+                   <div className="flex gap-2 col-span-2"><label className="text-xs font-bold w-24 pt-1 dark:text-[#94A3B8]">Remarks</label><textarea value={formData.remarks} onChange={e => setFormData({...formData, remarks: e.target.value})} className="flex-1 border border-[#cbd5e1] dark:border-[#334155] dark:bg-[#243247] dark:text-[#F8FAFC] rounded px-2 py-1 text-xs h-16 resize-none" /></div>
                 </div>
               </div>
-              <div className="bg-slate-50 p-2 rounded border border-slate-100"><div className="text-[10px] font-black text-slate-400 uppercase mb-1">Amount in Words</div><div className="text-xs font-black text-slate-700 italic">Rupees {netTotal.toLocaleString()} only.</div></div>
+              <div className="bg-slate-50 dark:bg-[#243247] p-2.5 rounded border border-slate-100 dark:border-[#334155]"><div className="text-[10px] font-black text-slate-400 dark:text-[#94A3B8] uppercase mb-1">Amount in Words</div><div className="text-xs font-black text-slate-700 dark:text-[#38BDF8] italic">Rupees {netTotal.toLocaleString()} only.</div></div>
            </div>
 
-           <div className="col-span-12 lg:col-span-5 bg-slate-800 text-white p-6 rounded border border-slate-900 shadow-xl space-y-4">
+           <div className="col-span-12 lg:col-span-5 bg-slate-800 dark:bg-[#1E293B] text-white dark:text-[#E2E8F0] p-6 rounded-xl border border-slate-900 dark:border-[#334155] shadow-xl space-y-4">
               <div className="space-y-3">
-                  <div className="flex justify-between items-center border-b border-slate-700 pb-2"><span className="text-xs font-bold text-slate-400 uppercase">Gross Total</span><span className="text-lg font-black font-mono">{Math.round(grossTotal).toLocaleString()}</span></div>
-                  <div className="flex justify-between items-center"><span className="text-xs font-bold text-slate-400 uppercase">Additional Discount</span><input type="number" value={formData.additionalDiscount} onChange={e => setFormData({...formData, additionalDiscount: Math.max(0, Number(e.target.value) || 0)})} className="w-32 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-right font-black font-mono text-rose-400 outline-none no-spinner" /></div>
-                  <div className="flex justify-between items-center"><span className="text-xs font-bold text-slate-400 uppercase">Car Service</span><input type="number" value={formData.carService} onChange={e => setFormData({...formData, carService: Math.max(0, Number(e.target.value) || 0)})} className="w-32 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-right font-black font-mono text-blue-300 outline-none no-spinner" /></div>
-                  <div className="flex justify-between items-center"><span className="text-xs font-bold text-slate-400 uppercase">Car Wash Discount</span><input type="number" value={formData.carServiceDiscount} onChange={e => setFormData({...formData, carServiceDiscount: Math.max(0, Number(e.target.value) || 0)})} className="w-32 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-right font-black font-mono text-rose-300 outline-none no-spinner" /></div>
-                  <div className="flex justify-between items-center bg-slate-700/50 p-3 rounded-lg border border-slate-600 mt-4"><span className="text-sm font-black text-white uppercase tracking-wider">Net Total</span><span className="text-3xl font-black font-mono text-yellow-400">{Math.round(netTotal).toLocaleString()}</span></div>
+                  <div className="flex justify-between items-center border-b border-slate-700 dark:border-[#334155] pb-2"><span className="text-xs font-bold text-slate-400 dark:text-[#94A3B8] uppercase">Gross Total</span><span className="text-lg font-black font-mono dark:text-[#F8FAFC]">{Math.round(grossTotal).toLocaleString()}</span></div>
+                  <div className="flex justify-between items-center"><span className="text-xs font-bold text-slate-400 dark:text-[#94A3B8] uppercase">Additional Discount</span><input type="number" value={formData.additionalDiscount} onChange={e => setFormData({...formData, additionalDiscount: Math.max(0, Number(e.target.value) || 0)})} className="w-32 bg-slate-700 dark:bg-[#243247] border border-slate-600 dark:border-[#334155] rounded px-2 py-1 text-right font-black font-mono text-rose-400 outline-none no-spinner" /></div>
+                  <div className="flex justify-between items-center"><span className="text-xs font-bold text-slate-400 dark:text-[#94A3B8] uppercase">Car Service</span><input type="number" value={formData.carService} onChange={e => setFormData({...formData, carService: Math.max(0, Number(e.target.value) || 0)})} className="w-32 bg-slate-700 dark:bg-[#243247] border border-slate-600 dark:border-[#334155] rounded px-2 py-1 text-right font-black font-mono text-blue-300 dark:text-[#38BDF8] outline-none no-spinner" /></div>
+                  <div className="flex justify-between items-center"><span className="text-xs font-bold text-slate-400 dark:text-[#94A3B8] uppercase">Car Wash Discount</span><input type="number" value={formData.carServiceDiscount} onChange={e => setFormData({...formData, carServiceDiscount: Math.max(0, Number(e.target.value) || 0)})} className="w-32 bg-slate-700 dark:bg-[#243247] border border-slate-600 dark:border-[#334155] rounded px-2 py-1 text-right font-black font-mono text-rose-300 outline-none no-spinner" /></div>
+                  <div className="flex justify-between items-center bg-slate-700/50 dark:bg-[#2B3A52] p-3 rounded-lg border border-slate-600 dark:border-[#334155] mt-4"><span className="text-sm font-black text-white dark:text-[#F8FAFC] uppercase tracking-wider">Net Total</span><span className="text-3xl font-black font-mono text-yellow-400 dark:text-[#22C55E]">{Math.round(netTotal).toLocaleString()}</span></div>
                   
                   {formData.customerAdvanceStats && formData.customerAdvanceStats.remainingAdvance > 0 && (
                     <div className="bg-slate-700/30 p-3 rounded-lg border border-slate-600 space-y-2 mt-2">
@@ -1361,7 +1542,153 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
                     </div>
                   )}
                   
-                 <div className="flex justify-between items-center pt-4"><span className="text-xs font-bold text-slate-400 uppercase">Amount Received</span><input type="number" value={formData.amountReceived} onChange={e => setFormData({...formData, amountReceived: Number(e.target.value)})} className="w-40 bg-white text-slate-900 border-none rounded px-3 py-2 text-right text-lg font-black font-mono outline-none" /></div>
+                  <div className="flex justify-between items-center pt-4">
+                    <span className="text-xs font-bold text-slate-400 dark:text-[#94A3B8] uppercase">Amount Received</span>
+                    <input type="number" value={formData.amountReceived} onChange={e => setFormData({...formData, amountReceived: Number(e.target.value)})} className="w-40 bg-white dark:bg-[#243247] text-slate-900 dark:text-[#F8FAFC] border border-transparent dark:border-[#334155] rounded px-3 py-2 text-right text-lg font-black font-mono outline-none" />
+                  </div>
+                  {/* Payment Channel Selector */}
+                  <div className="pt-3 pb-2 border-t border-slate-700/60 space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                        💳 Payment Channel (طریقہ ادائیگی)
+                      </span>
+                      <div className="flex p-0.5 bg-slate-900 rounded-xl border border-slate-700">
+                        {/* 1. Cash Button */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData(prev => ({
+                              ...prev,
+                              isOnCredit: false,
+                              paymentAccountId: "cash",
+                              paymentMethod: "Cash",
+                              termsOfPayment: "Cash",
+                              amountReceived: netTotal
+                            }));
+                            setItems(prev => prev.map(i => {
+                              const item = availableItems.find(ai => ai._id === i.itemId);
+                              if (item) {
+                                const baseRate = formData.isWholesale ? (item.wholesaleRate || item.rate || 0) : (item.retailRate || item.rate || 0);
+                                const qty = Number(i.cartons) || 0;
+                                const grossAmount = qty * baseRate;
+                                const discount = (grossAmount * (i.discPercent || 0)) / 100;
+                                const netAmount = grossAmount - discount;
+                                return { ...i, ratePerCtn: baseRate, grossAmount, discount, netAmount };
+                              }
+                              return i;
+                            }));
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                            !formData.isOnCredit && (formData.paymentMethod === "Cash" || formData.paymentAccountId === "cash" || !formData.paymentAccountId)
+                              ? "bg-emerald-600 text-white shadow-sm ring-1 ring-emerald-400"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          💵 Cash
+                        </button>
+
+                        {/* 2. Bank / Digital Button */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const firstBankId = banks.length > 0 ? String(banks[0]._id || banks[0].id) : "bank";
+                            setFormData(prev => ({
+                              ...prev,
+                              isOnCredit: false,
+                              paymentAccountId: firstBankId,
+                              paymentMethod: "Bank",
+                              termsOfPayment: "Bank Transfer",
+                              amountReceived: netTotal
+                            }));
+                            setItems(prev => prev.map(i => {
+                              const item = availableItems.find(ai => ai._id === i.itemId);
+                              if (item) {
+                                const baseRate = formData.isWholesale ? (item.wholesaleRate || item.rate || 0) : (item.retailRate || item.rate || 0);
+                                const qty = Number(i.cartons) || 0;
+                                const grossAmount = qty * baseRate;
+                                const discount = (grossAmount * (i.discPercent || 0)) / 100;
+                                const netAmount = grossAmount - discount;
+                                return { ...i, ratePerCtn: baseRate, grossAmount, discount, netAmount };
+                              }
+                              return i;
+                            }));
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                            !formData.isOnCredit && formData.paymentMethod === "Bank" && formData.paymentAccountId !== "cash" && formData.paymentAccountId !== "credit"
+                              ? "bg-blue-600 text-white shadow-sm ring-1 ring-blue-400"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          🏦 Bank
+                        </button>
+
+                        {/* 3. Credit / Khata Button */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData(prev => ({
+                              ...prev,
+                              isOnCredit: true,
+                              paymentAccountId: "credit",
+                              paymentMethod: "Credit",
+                              termsOfPayment: "Credit on Bill",
+                              amountReceived: 0
+                            }));
+                            setItems(prev => prev.map(i => {
+                              const item = availableItems.find(ai => ai._id === i.itemId);
+                              if (item) {
+                                const baseRate = formData.isWholesale ? (item.wholesaleRate || item.rate || 0) : (item.retailRate || item.rate || 0);
+                                const ratePerCtn = baseRate * 1.10;
+                                const qty = Number(i.cartons) || 0;
+                                const grossAmount = qty * ratePerCtn;
+                                const discount = (grossAmount * (i.discPercent || 0)) / 100;
+                                const netAmount = grossAmount - discount;
+                                return { ...i, ratePerCtn, grossAmount, discount, netAmount };
+                              }
+                              return i;
+                            }));
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                            formData.isOnCredit || formData.paymentMethod === "Credit"
+                              ? "bg-amber-600 text-white shadow-sm ring-1 ring-amber-400"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          💳 Credit (ادھار)
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* If Credit is selected: Khata indicator */}
+                    {(formData.isOnCredit || formData.paymentMethod === "Credit") && (
+                      <div className="p-2 bg-amber-950/40 border border-amber-600/40 rounded-xl text-[11px] font-bold text-amber-300 flex items-center justify-between">
+                        <span>ادھار کھاتہ (Khata Receivable)</span>
+                        <span className="text-[10px] text-amber-200">Customer ledger balance will be updated</span>
+                      </div>
+                    )}
+
+                    {/* If Bank / Digital is selected: Bank Dropdown */}
+                    {!formData.isOnCredit && formData.paymentAccountId && formData.paymentAccountId !== "cash" && formData.paymentAccountId !== "credit" && (
+                      <div className="p-2.5 bg-slate-900/90 rounded-xl border border-blue-500/40 flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold text-blue-400 shrink-0">Select Bank:</span>
+                        <select
+                          value={formData.paymentAccountId}
+                          onChange={e => setFormData({
+                            ...formData,
+                            paymentAccountId: e.target.value,
+                            paymentMethod: "Bank"
+                          })}
+                          className="flex-1 bg-slate-800 text-white border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none focus:ring-1 focus:ring-blue-500"
+                        >
+                          {banks.map((b: any) => (
+                            <option key={b._id || b.id} value={b._id || b.id}>
+                              🏦 {b.name} {b.accountNo ? `(${b.accountNo})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
                  <div className="flex justify-between items-center pt-2"><span className="text-xs font-bold text-slate-400 uppercase">Balance</span><span className={`text-xl font-black font-mono ${balanceAmount > 0 ? 'text-rose-500' : 'text-emerald-500'}`}>{Math.round(balanceAmount).toLocaleString()}</span></div>
               </div>
            </div>
@@ -1400,15 +1727,18 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
         >
           <div className="space-y-6">
             {/* Search and Filters */}
-            <div className="flex items-center gap-3 bg-slate-50 p-3 rounded-lg border">
-              <Search size={16} className="text-slate-400" />
-              <input
+            <div className="space-y-1">
+              <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">🔍 Search Previous Invoices</label>
+              <div className="flex items-center gap-3 bg-slate-50 dark:bg-[#243247] p-3 rounded-lg border dark:border-[#334155]">
+                <Search size={16} className="text-slate-400" />
+                <input
                 type="text"
                 placeholder="Search by Invoice No..."
                 value={prevInvoiceSearchQuery}
                 onChange={(e) => setPrevInvoiceSearchQuery(e.target.value)}
                 className="bg-transparent text-xs outline-none flex-1 font-bold"
               />
+              </div>
             </div>
 
             {/* Invoices Table */}
@@ -1660,6 +1990,77 @@ export default function SaleInvoiceForm({ onClose, initialData }: SaleInvoiceFor
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-lg shadow-emerald-600/10 disabled:opacity-50"
               >
                 {isPostingPayment ? "Posting..." : "Post Payment"}
+              </button>
+            </div>
+          </div>
+        </ERPModal>
+      )}
+
+      {/* Credit Limit Increase Confirmation Popup */}
+      {creditLimitPrompt && (
+        <ERPModal
+          isOpen={Boolean(creditLimitPrompt)}
+          onClose={() => setCreditLimitPrompt(null)}
+          title="⚠️ Credit Limit Increase"
+          size="md"
+        >
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-start gap-3">
+              <AlertCircle size={20} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <p className="text-xs font-bold text-amber-900 dark:text-amber-200 leading-relaxed">
+                This will increase the balance of party above the assigned credit limit.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-[#334155] bg-slate-50 dark:bg-[#243247] divide-y divide-slate-200 dark:divide-[#334155] text-xs font-bold">
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-600 dark:text-[#94A3B8]">🛡️ Assigned Credit Limit:</span>
+                <span className="font-black text-slate-900 dark:text-[#F8FAFC] font-mono">
+                  PKR {Math.round(creditLimitPrompt.assignedLimit).toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-600 dark:text-[#94A3B8]">💰 Current Balance:</span>
+                <span className="font-black text-slate-900 dark:text-[#F8FAFC] font-mono">
+                  PKR {Math.round(creditLimitPrompt.currentBalance).toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-600 dark:text-[#94A3B8]">🧾 Current Invoice Amount:</span>
+                <span className="font-black text-sky-700 dark:text-[#38BDF8] font-mono">
+                  + PKR {Math.round(creditLimitPrompt.currentInvoiceAmount).toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3 bg-rose-50/70 dark:bg-rose-950/30 rounded-b-xl">
+                <span className="font-black text-rose-800 dark:text-rose-300">🧮 Total Balance After This Invoice:</span>
+                <span className="font-black text-base text-rose-700 dark:text-rose-400 font-mono">
+                  PKR {Math.round(creditLimitPrompt.projectedTotal).toLocaleString()}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-xs font-black text-slate-700 dark:text-[#E2E8F0] text-center">
+              Do you want to continue?
+            </p>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setCreditLimitPrompt(null)}
+                className="px-5 py-2.5 rounded-xl text-xs font-black bg-slate-200 hover:bg-slate-300 dark:bg-[#243247] dark:hover:bg-[#2B3A52] text-slate-800 dark:text-[#F8FAFC] border border-slate-300 dark:border-[#334155] transition-all"
+              >
+                ❌ No
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const statusToSave = creditLimitPrompt.status;
+                  setCreditLimitPrompt(null);
+                  handleSave(statusToSave, true);
+                }}
+                className="px-5 py-2.5 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/20 transition-all"
+              >
+                ✅ Yes
               </button>
             </div>
           </div>

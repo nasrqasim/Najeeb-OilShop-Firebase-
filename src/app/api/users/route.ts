@@ -19,20 +19,21 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { name, email, username, password, role, financialYear } = body;
+    const { name, username, password, role, financialYear, permissions } = body;
+    const email = body.email || `${username}@alhadid.com`;
 
-    if (!name || !email || !username || !password || !role || !financialYear) {
-      return fail("Missing required fields");
+    if (!name || !username || !password || !role) {
+      return fail("Missing required fields (Name, Username, Password, Role)");
     }
 
     const allUsers = await getDocuments("users");
     const existing = allUsers.find((u: any) => 
-      String(u.email || "").toLowerCase() === String(email).toLowerCase() ||
-      String(u.username || "").toLowerCase() === String(username).toLowerCase()
+      String(u.username || "").toLowerCase() === String(username).toLowerCase() ||
+      (email && String(u.email || "").toLowerCase() === String(email).toLowerCase())
     );
 
     if (existing) {
-      return fail("Email or Username already exists");
+      return fail("Username already exists");
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -43,7 +44,8 @@ export async function POST(req: Request) {
       username,
       password: hashedPassword,
       role,
-      financialYear,
+      permissions: permissions || ["sales", "reports"],
+      financialYear: financialYear || "2025-2026",
       isActive: true
     });
 

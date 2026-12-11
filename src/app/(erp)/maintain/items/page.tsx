@@ -47,6 +47,16 @@ export default function ItemsPage() {
   useEffect(() => { 
     fetchItems(); 
     fetchCategories();
+
+    const onRemoteSync = (e: Event) => {
+      const cols: string[] = (e as CustomEvent)?.detail?.collections || [];
+      if (cols.length === 0 || cols.includes("items") || cols.includes("categories")) {
+        fetchItems();
+        fetchCategories();
+      }
+    };
+    window.addEventListener("erp-remote-data-updated", onRemoteSync);
+    return () => window.removeEventListener("erp-remote-data-updated", onRemoteSync);
   }, []);
 
   const handleImport = async () => {

@@ -5,7 +5,7 @@ function toStringIdOrNull(value: unknown): string | null {
     if ("id" in (value as any)) return String((value as any).id);
   }
   const str = String(value).trim();
-  if (!str || str === "cash" || str === "bank" || str === "null" || str === "undefined") return null;
+  if (!str || str === "cash" || str === "bank" || str === "credit" || str === "null" || str === "undefined") return null;
   return str;
 }
 
@@ -71,33 +71,49 @@ export function normalizeInvoicePayload(body: Record<string, unknown>) {
     "";
 
   const paymentKey = String(body.paymentAccountId ?? "").trim().toLowerCase();
-  let paymentMethod = body.paymentMethod != null ? String(body.paymentMethod) : "Credit";
+  const isCreditExplicit = Boolean(
+    body.isCreditBill ||
+    body.isOnCredit ||
+    String(body.paymentMethod ?? "").toLowerCase() === "credit" ||
+    paymentKey === "credit"
+  );
+  let paymentMethod = body.paymentMethod != null ? String(body.paymentMethod) : (isCreditExplicit ? "Credit" : "Cash");
   let paymentAccountId = toStringIdOrNull(body.paymentAccountId);
-  if (paymentKey === "cash") {
+  if (isCreditExplicit) {
+    paymentMethod = "Credit";
+    paymentAccountId = null;
+  } else if (paymentKey === "cash") {
     paymentMethod = "Cash";
     paymentAccountId = null;
   } else if (paymentKey === "bank") {
     paymentMethod = "Bank";
     paymentAccountId = null;
+  } else if (paymentAccountId && paymentMethod !== "Bank") {
+    paymentMethod = "Bank";
   }
 
   const payload: Record<string, unknown> = {
     invoiceNo: String(body.invoiceNo ?? ""),
     type: String(body.type ?? ""),
     paymentMethod,
+    isCreditBill: isCreditExplicit,
+    isOnCredit: isCreditExplicit,
     date: toDateStringOrUndefined(body.date) ?? new Date().toISOString(),
+    createdAt: toDateStringOrUndefined(body.createdAt),
     dueDate: toDateStringOrUndefined(body.dueDate),
     partyId: toStringIdOrNull(body.partyId),
     partyName: body.partyName != null ? String(body.partyName) : body.vendorName != null ? String(body.vendorName) : body.customerName != null ? String(body.customerName) : undefined,
     customerName: body.customerName != null ? String(body.customerName) : body.partyName != null ? String(body.partyName) : undefined,
     vendorName: body.vendorName != null ? String(body.vendorName) : body.partyName != null ? String(body.partyName) : undefined,
-    paymentTerms: body.paymentTerms != null ? String(body.paymentTerms) : "",
+    paymentTerms: body.paymentTerms != null ? String(body.paymentTerms) : (isCreditExplicit ? "Credit on Bill" : paymentMethod),
     employeeId: toStringIdOrNull(body.employeeId),
     jobId: toStringIdOrNull(body.jobId),
     locationId: toStringIdOrNull(body.locationId),
     toLocationId: toStringIdOrNull(body.toLocationId),
     linkedInvoiceId: toStringIdOrNull(body.linkedInvoiceId),
     paymentAccountId,
+    bankId: !isCreditExplicit ? toStringIdOrNull(body.bankId ?? paymentAccountId) : null,
+    bankName: !isCreditExplicit && body.bankName != null ? String(body.bankName) : "",
     reference: String(linkRef || ""),
     vendorInvNo:
       body.vendorInvNo != null
@@ -115,6 +131,15 @@ export function normalizeInvoicePayload(body: Record<string, unknown>) {
     balance: body.balance != null ? Number(body.balance) : undefined,
     amountReceived:
       body.amountReceived != null ? Number(body.amountReceived) : Number(body.amountPaid ?? 0),
+    amountPaid:
+      body.amountPaid != null ? Number(body.amountPaid) : (body.amountReceived != null ? Number(body.amountReceived) : undefined),
+    useAdvance: body.useAdvance != null ? Boolean(body.useAdvance) : undefined,
+    advanceAmountUsed: body.advanceAmountUsed != null ? Number(body.advanceAmountUsed) : undefined,
+    isWholesale: body.isWholesale != null ? Boolean(body.isWholesale) : undefined,
+    isRetail: body.isRetail != null ? Boolean(body.isRetail) : undefined,
+    isCancelled: body.isCancelled != null ? Boolean(body.isCancelled) : undefined,
+    invoiceType: body.invoiceType != null ? String(body.invoiceType) : undefined,
+    incomeAccountId: body.incomeAccountId != null ? String(body.incomeAccountId) : undefined,
     subTotal: body.subTotal != null ? Number(body.subTotal) : undefined,
     discountAmount: body.discountAmount != null ? Number(body.discountAmount) : undefined,
     taxAmount: body.taxAmount != null ? Number(body.taxAmount) : undefined,

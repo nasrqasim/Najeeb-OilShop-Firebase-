@@ -1,7 +1,7 @@
 "use client";
 
 import ERPReportLayout from "@/components/erp/reports/ERPReportLayout";
-import { Download, Printer, Play, TrendingUp, TrendingDown, DollarSign, Percent, Search, Maximize2, Minimize2, Eye, EyeOff, ChevronDown, ChevronRight, FileSpreadsheet, PlusCircle, MinusCircle, CheckCircle2 } from "lucide-react";
+import { Download, Printer, Play, RefreshCw, TrendingUp, TrendingDown, DollarSign, Percent, Search, Maximize2, Minimize2, Eye, EyeOff, ChevronDown, ChevronRight, FileSpreadsheet, PlusCircle, MinusCircle, CheckCircle2 } from "lucide-react";
 import { exportToExcel, printPage } from "@/lib/excel";
 import { useState, useEffect, useMemo } from "react";
 import { getDefaultDateRange } from "@/lib/dateUtils";
@@ -130,7 +130,8 @@ export default function ProfitLossReportPage() {
             <option>Previous Year</option>
           </select>
         </div>
-        <div className="space-y-1 lg:col-span-4 flex items-end">
+        <div className="space-y-1 lg:col-span-4 flex flex-col justify-end">
+          <label className="text-[9px] font-black text-slate-400 dark:text-[#94A3B8] uppercase tracking-widest">🔍 Search Expenses / Income</label>
           <div className="relative w-full">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={12} />
             <input 
@@ -189,6 +190,7 @@ export default function ProfitLossReportPage() {
       stats={stats}
       filters={Filters}
       actions={[
+        { label: "Refresh", onClick: handleGenerate, icon: RefreshCw, variant: "danger" },
         { label: "Print Statement", onClick: printPage, icon: Printer },
         { label: "Export Excel", onClick: () => {
           if (!report) return alert("Please generate report first");
@@ -265,18 +267,35 @@ export default function ProfitLossReportPage() {
                     <div className="flex justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
                       <span className="flex items-center gap-1.5 font-bold">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                        Sales Revenue
+                        Physical Goods Sales Revenue (تیل و لیوبریکنٹس سیل)
                       </span>
-                      <span className="font-bold text-slate-800 dark:text-slate-100">Rs. {salesRev.toLocaleString()}</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-100">
+                        Rs. {(Number(report.goodsSalesRevenue) || (salesRev - (Number(report.washServicesRevenue) || 0))).toLocaleString()}
+                      </span>
                     </div>
 
                     <div className="flex justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
                       <span className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
                         <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                        Less: Cost of Goods Sold (COGS)
+                        Less: Cost of Goods Sold (خریداری لاگت COGS)
                       </span>
                       <span className="font-semibold text-rose-600 dark:text-rose-400">(Rs. {Number(report.cogs || 0).toLocaleString()})</span>
                     </div>
+
+                    {Number(report.washServicesRevenue || 0) > 0 && (
+                      <div className="flex justify-between text-xs font-medium text-cyan-700 dark:text-cyan-400 bg-cyan-50/50 dark:bg-cyan-950/20 p-2 rounded-lg border border-cyan-100 dark:border-cyan-900/30">
+                        <span className="flex items-center gap-1.5 font-bold">
+                          <span className="w-1.5 h-1.5 rounded-full bg-cyan-500"></span>
+                          Vehicle Wash Services (گاڑی واش سروس آمدنی - Direct Income / 0 COGS)
+                          <span className="text-[10px] bg-cyan-100 dark:bg-cyan-900/50 px-1.5 py-0.5 rounded text-cyan-800 dark:text-cyan-300">
+                            {report.washServicesCount || 0} Washes Done
+                          </span>
+                        </span>
+                        <span className="font-black text-cyan-800 dark:text-cyan-300">
+                          +Rs. {Number(report.washServicesRevenue || 0).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="pt-2 border-t border-dashed border-slate-200 dark:border-slate-800 flex justify-between text-xs font-black">
                       <span className="text-slate-700 dark:text-slate-200 uppercase tracking-wider">Gross Trading Profit Subtotal</span>

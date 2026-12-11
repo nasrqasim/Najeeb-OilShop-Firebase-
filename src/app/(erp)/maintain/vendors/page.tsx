@@ -27,6 +27,7 @@ export default function VendorsPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [categories, setCategories] = useState<string[]>([]);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [hoveredVendor, setHoveredVendor] = useState<any | null>(null);
 
   const fetchCategories = async () => {
     try {
@@ -69,6 +70,16 @@ export default function VendorsPage() {
     fetchVendors();
     fetchShopProfile();
     fetchCategories();
+
+    const onRemoteSync = (e: Event) => {
+      const cols: string[] = (e as CustomEvent)?.detail?.collections || [];
+      if (cols.length === 0 || cols.includes("parties") || cols.includes("categories")) {
+        fetchVendors();
+        fetchCategories();
+      }
+    };
+    window.addEventListener("erp-remote-data-updated", onRemoteSync);
+    return () => window.removeEventListener("erp-remote-data-updated", onRemoteSync);
   }, []);
 
   useEffect(() => {
@@ -160,8 +171,12 @@ export default function VendorsPage() {
       render: (val: string, row: any) => {
         const hasValidPhone = row.phone && row.phone.replace(/[^0-9]/g, "").length >= 10;
         return (
-          <div className="flex flex-col">
-            <span className="font-black text-slate-900 dark:text-white">{val}</span>
+          <div
+            className="flex flex-col cursor-pointer"
+            onMouseEnter={() => setHoveredVendor(row)}
+            onMouseLeave={() => setHoveredVendor(null)}
+          >
+            <span className="font-black text-slate-900 dark:text-white hover:underline">{val}</span>
             {(row.phone || row.contactPerson) && (
               <div className="flex items-center gap-2 mt-0.5">
                 <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">
@@ -383,16 +398,19 @@ export default function VendorsPage() {
       </div>
 
       <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden mb-8 no-print">
-        <div className="p-6 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col md:flex-row gap-4 items-center justify-between">
-          <div className="relative flex-1 max-w-xl">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={18} />
-            <input 
-              type="text" 
-              placeholder="Search by vendor name, contact, phone, location..." 
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-12 pr-4 py-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-bold focus:bg-white dark:focus:bg-slate-900 outline-none transition-all dark:text-white"
-            />
+        <div className="p-6 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col md:flex-row gap-4 items-end justify-between">
+          <div className="flex-1 max-w-xl w-full space-y-1">
+            <label className="text-[9px] font-black text-slate-400 dark:text-[#94A3B8] uppercase tracking-widest block">🚚 Search Vendor</label>
+            <div className="relative">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={18} />
+              <input 
+                type="text" 
+                placeholder="Search by vendor name, contact, phone, location..." 
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-12 pr-4 py-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-bold focus:bg-white dark:focus:bg-slate-900 outline-none transition-all dark:text-white"
+              />
+            </div>
           </div>
           <div className="flex items-center gap-3">
             <button 
@@ -554,6 +572,40 @@ export default function VendorsPage() {
           fetchVendors();
         }}
       />
+
+      {hoveredVendor && (
+        <div className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] w-[95%] max-w-4xl bg-black/95 text-white border border-slate-700 rounded-2xl px-5 py-3 shadow-2xl pointer-events-none flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-[180px]">
+            <p className="text-[10px] font-black uppercase tracking-widest text-amber-400">
+              Vendor Preview • {hoveredVendor.code || "No Code"} • {hoveredVendor.category || hoveredVendor.vendorType || "Vendor"}
+            </p>
+            <p className="text-sm font-black text-white uppercase">{hoveredVendor.name || hoveredVendor.companyName}</p>
+            <p className="text-[11px] text-slate-300 font-semibold">
+              📱 {hoveredVendor.phone || "-"} &nbsp;|&nbsp; 📍 {hoveredVendor.address || hoveredVendor.city || "-"}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-5 text-xs">
+            <div className="text-right">
+              <span className="block text-[9px] font-black uppercase text-slate-400">Opening</span>
+              <span className="font-black text-slate-100">Rs. {Math.round(hoveredVendor.openingBalance || 0).toLocaleString()}</span>
+            </div>
+            <div className="text-right">
+              <span className="block text-[9px] font-black uppercase text-rose-400">Payments (Dr)</span>
+              <span className="font-black text-rose-300">-Rs. {Math.round(Math.abs(hoveredVendor.debit || 0)).toLocaleString()}</span>
+            </div>
+            <div className="text-right">
+              <span className="block text-[9px] font-black uppercase text-emerald-400">Purchases (Cr)</span>
+              <span className="font-black text-emerald-300">+Rs. {Math.round(Math.abs(hoveredVendor.credit || 0)).toLocaleString()}</span>
+            </div>
+            <div className="text-right pl-4 border-l border-slate-700">
+              <span className="block text-[9px] font-black uppercase text-sky-400">Closing Balance</span>
+              <span className={`text-sm font-black ${(hoveredVendor.balance || 0) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                Rs. {Math.round(Math.abs(hoveredVendor.balance || 0)).toLocaleString()} {(hoveredVendor.balance || 0) >= 0 ? "(Credit)" : "(Debit)"}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

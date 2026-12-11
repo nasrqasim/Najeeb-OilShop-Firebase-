@@ -124,62 +124,89 @@ export default function CustomerProfileHistory({
         );
       }
 
+      const seenReceiptIds = new Set<string>();
+      const seenReceiptNos = new Set<string>();
+      const addUniqueReceipt = (rec: any, method: "Cash" | "Bank", reference: string, user: string) => {
+        if (String(rec.status || "").toLowerCase() === "cancelled") return;
+        const rid = String(rec._id || rec.id || "");
+        const rno = String(rec.receiptNumber || rec.voucherNo || "").trim().toLowerCase();
+        if (rid && seenReceiptIds.has(rid)) return;
+        if (rno && rno !== "auto-generated" && seenReceiptNos.has(rno)) return;
+        if (rid) seenReceiptIds.add(rid);
+        if (rno && rno !== "auto-generated") seenReceiptNos.add(rno);
+        customerReceipts.push({
+          ...rec,
+          method,
+          receiptNumber: rec.receiptNumber || rec.voucherNo,
+          reference,
+          user
+        });
+      };
+
       // 2. Process Cash Receipts
-      if (cashJson.ok && cashJson.data) {
+      if (cashJson.ok && Array.isArray(cashJson.data)) {
         cashJson.data.forEach((r: any) => {
-          const match = r.party === customer._id || r.party === customer.name || r.party === customer.companyName || r.partyId?._id === customer._id;
+          const match =
+            r.partyId === customer._id ||
+            r.partyId?._id === customer._id ||
+            r.party === customer._id ||
+            r.party === customer.name ||
+            r.party === customer.companyName;
           if (match) {
-            customerReceipts.push({
-              ...r,
-              method: "Cash",
-              reference: r.reference || r.receiptNumber,
-              user: r.employeeId?.name || "Admin"
-            });
+            addUniqueReceipt(r, "Cash", r.reference || r.receiptNumber || r.voucherNo || "", r.employeeId?.name || "Admin");
           }
         });
       }
 
       // 3. Process Bank Receipts
-      if (bankJson.ok && bankJson.data) {
+      if (bankJson.ok && Array.isArray(bankJson.data)) {
         bankJson.data.forEach((r: any) => {
-          const match = r.party === customer._id || r.party === customer.name || r.party === customer.companyName || r.partyId?._id === customer._id;
+          const match =
+            r.partyId === customer._id ||
+            r.partyId?._id === customer._id ||
+            r.party === customer._id ||
+            r.party === customer.name ||
+            r.party === customer.companyName;
           if (match) {
-            customerReceipts.push({
-              ...r,
-              method: "Bank",
-              reference: r.instrumentNo || r.receiptNumber,
-              user: "Admin"
-            });
+            addUniqueReceipt(r, "Bank", r.instrumentNo || r.reference || r.receiptNumber || r.voucherNo || "", "Admin");
           }
         });
       }
 
+      const seenPaymentIds = new Set<string>();
+      const seenPaymentNos = new Set<string>();
+      const addUniquePayment = (pay: any, method: "Cash" | "Bank", reference: string) => {
+        if (String(pay.status || "").toLowerCase() === "cancelled") return;
+        const pid = String(pay._id || pay.id || "");
+        const pno = String(pay.voucherNo || "").trim().toLowerCase();
+        if (pid && seenPaymentIds.has(pid)) return;
+        if (pno && pno !== "auto-generated" && seenPaymentNos.has(pno)) return;
+        if (pid) seenPaymentIds.add(pid);
+        if (pno && pno !== "auto-generated") seenPaymentNos.add(pno);
+        customerPayments.push({
+          ...pay,
+          method,
+          reference,
+          user: "Admin"
+        });
+      };
+
       // 4. Process Cash Payments to Customer (Refunds/Payments)
-      if (cashPayJson.ok && cashPayJson.data) {
+      if (cashPayJson.ok && Array.isArray(cashPayJson.data)) {
         cashPayJson.data.forEach((p: any) => {
-          const match = p.vendor === customer._id || p.vendor === customer.name || p.partyId?._id === customer._id;
+          const match = p.vendor === customer._id || p.vendor === customer.name || p.partyId === customer._id || p.partyId?._id === customer._id;
           if (match) {
-            customerPayments.push({
-              ...p,
-              method: "Cash",
-              reference: p.reference || p.voucherNo,
-              user: "Admin"
-            });
+            addUniquePayment(p, "Cash", p.reference || p.voucherNo || "");
           }
         });
       }
 
       // 5. Process Bank Payments to Customer
-      if (bankPayJson.ok && bankPayJson.data) {
+      if (bankPayJson.ok && Array.isArray(bankPayJson.data)) {
         bankPayJson.data.forEach((p: any) => {
-          const match = p.vendor === customer._id || p.vendor === customer.name || p.partyId?._id === customer._id;
+          const match = p.vendor === customer._id || p.vendor === customer.name || p.partyId === customer._id || p.partyId?._id === customer._id;
           if (match) {
-            customerPayments.push({
-              ...p,
-              method: "Bank",
-              reference: p.instrumentNo || p.voucherNo,
-              user: "Admin"
-            });
+            addUniquePayment(p, "Bank", p.instrumentNo || p.reference || p.voucherNo || "");
           }
         });
       }
@@ -232,6 +259,7 @@ export default function CustomerProfileHistory({
       }
       txs.push({
         date: new Date(s.date || s.createdAt),
+        createdAtMs: new Date(s.createdAt || s.updatedAt || s.date || 0).getTime(),
         voucherNo: s.invoiceNo,
         reference: s.vehicleNo || s.builtyNo || '',
         type: isReturn ? "Sale Return" : "Sale Invoice",
@@ -247,6 +275,7 @@ export default function CustomerProfileHistory({
       const desc = `Cash Rcvd - Invoices Cash Rec Rs.${amt.toLocaleString()}.00`;
       txs.push({
         date: new Date(r.date || r.createdAt),
+        createdAtMs: new Date(r.createdAt || r.updatedAt || r.date || 0).getTime(),
         voucherNo: r.receiptNumber,
         reference: r.reference || '',
         type: r.method === "Cash" ? "Cash Receipt" : "Bank Receipt",
@@ -260,6 +289,7 @@ export default function CustomerProfileHistory({
     payments.forEach((p: any) => {
       txs.push({
         date: new Date(p.date || p.createdAt),
+        createdAtMs: new Date(p.createdAt || p.updatedAt || p.date || 0).getTime(),
         voucherNo: p.voucherNo,
         reference: p.reference || '',
         type: p.method === "Cash" ? "Cash Payment" : "Bank Payment",
@@ -269,8 +299,12 @@ export default function CustomerProfileHistory({
       });
     });
 
-    // Sort all transactions chronologically
-    txs.sort((a, b) => a.date.getTime() - b.date.getTime());
+    // Sort all transactions strictly First-In, First-Ordered (by date ascending, tie-broken by creation timestamp ascending)
+    txs.sort((a, b) => {
+      const diff = a.date.getTime() - b.date.getTime();
+      if (diff !== 0) return diff;
+      return (a.createdAtMs || 0) - (b.createdAtMs || 0);
+    });
 
     let opening = initialOpening;
     const beforeTxs = txs.filter(t => t.date.getTime() < startRange.getTime());
@@ -456,54 +490,6 @@ export default function CustomerProfileHistory({
           Back to List
         </button>
         <div className="flex gap-2">
-          {sales && sales.length > 0 && (
-            <div className="flex items-center rounded-xl overflow-hidden shadow-lg shadow-emerald-600/20">
-              <button 
-                onClick={() => {
-                  const latestSale = sales[0];
-                  setWaDocData({
-                    ...latestSale,
-                    lines: latestSale.lines || latestSale.items,
-                    rows: latestSale.lines || latestSale.items,
-                    customerName: currentCustomer.name,
-                    customerAddress: currentCustomer.address,
-                    location: currentCustomer.address,
-                    phone: currentCustomer.phone
-                  });
-                  setWaType("Invoice");
-                  setWaMode("image");
-                  setIsWhatsAppModalOpen(true);
-                }}
-                className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-all border-r border-emerald-500/40"
-                title="Send Bill as Picture on WhatsApp"
-              >
-                <Camera size={15} />
-                WhatsApp Bill
-              </button>
-              <button 
-                onClick={() => {
-                  const latestSale = sales[0];
-                  setWaDocData({
-                    ...latestSale,
-                    lines: latestSale.lines || latestSale.items,
-                    rows: latestSale.lines || latestSale.items,
-                    customerName: currentCustomer.name,
-                    customerAddress: currentCustomer.address,
-                    location: currentCustomer.address,
-                    phone: currentCustomer.phone
-                  });
-                  setWaType("Invoice");
-                  setWaMode("text");
-                  setIsWhatsAppModalOpen(true);
-                }}
-                className="flex items-center gap-1 px-3 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black transition-all"
-                title="Send Bill as Text Message on WhatsApp"
-              >
-                <MessageCircle size={14} />
-                Text
-              </button>
-            </div>
-          )}
           {currentCustomer.phone && currentCustomer.phone.replace(/[^0-9]/g, "").length >= 10 && (
             <div className="flex items-center rounded-xl overflow-hidden shadow-lg shadow-[#25D366]/20">
               <button 

@@ -112,7 +112,10 @@ export default function CommandPalette({ isOpen, onClose, userRole }: CommandPal
       {/* Modal */}
       <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-[2rem] shadow-2xl shadow-maroon-900/20 border border-slate-200 dark:border-slate-800 overflow-hidden animate-in zoom-in-95 duration-200 origin-top">
         {/* Search Header */}
-        <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex items-center gap-4">
+        <div className="px-6 pt-4 pb-1">
+          <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">🔍 Quick Search Navigation</span>
+        </div>
+        <div className="px-6 pb-5 pt-1 border-b border-slate-100 dark:border-slate-800 flex items-center gap-4">
           <Search size={22} className="text-maroon-800" />
           <input
             ref={inputRef}

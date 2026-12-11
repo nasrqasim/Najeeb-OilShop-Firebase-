@@ -6,12 +6,38 @@
 
 export interface PartyTransaction {
   date: Date;
+  createdAtMs?: number;
   debit: number;
   credit: number;
   description?: string;
   voucherNo?: string;
   type?: string;
   runningBalance?: number;
+}
+
+function safeTxDate(raw: any): Date {
+  const val = raw?.date || raw?.createdAt;
+  if (val && typeof val === "object" && (val.seconds || val._seconds)) {
+    return new Date((val.seconds || val._seconds) * 1000);
+  }
+  const d = val ? new Date(val) : new Date(0);
+  return isNaN(d.getTime()) ? new Date(0) : d;
+}
+
+function getCreatedAtMs(raw: any): number {
+  const ts = raw?.createdAt || raw?.updatedAt || raw?.date;
+  if (!ts) return 0;
+  if (typeof ts === "object" && (ts.seconds || ts._seconds)) {
+    return (ts.seconds || ts._seconds) * 1000;
+  }
+  const ms = new Date(ts).getTime();
+  return isNaN(ms) ? 0 : ms;
+}
+
+function compareChronologicalFIFO(a: { date: Date; createdAtMs?: number }, b: { date: Date; createdAtMs?: number }): number {
+  const diff = a.date.getTime() - b.date.getTime();
+  if (diff !== 0) return diff;
+  return (a.createdAtMs || 0) - (b.createdAtMs || 0);
 }
 
 /**
@@ -86,20 +112,27 @@ export function calculateVendorBalance(
           .filter((py: any) => py.instrumentNo === invNo || py.invoiceId === s._id || (py.narration && String(py.narration).toLowerCase().includes(invNo.toLowerCase())))
           .reduce((sum: number, py: any) => sum + (Number(py.amount) || 0), 0) : 0;
 
-        const isCredit = (s.paymentMethod || "").toLowerCase() === "credit" || s.isCreditBill;
+        const isCredit = (s.paymentMethod || "").toLowerCase() === "credit" || s.isCreditBill || s.isOnCredit || String(s.paymentTerms || "").toLowerCase().includes("credit");
+        const explicitPaid = Number(s.amountPaid) || Number(s.amountReceived) || 0;
+        const computedUnpaid = Number(s.balance ?? Math.max(0, totalAmt - explicitPaid)) > 0;
         let rawPaid = 0;
         if (isCredit) {
-          rawPaid = Number(s.amountReceived) || Number(s.amountPaid) || 0;
+          rawPaid = explicitPaid;
+        } else if (explicitPaid > 0 && explicitPaid < totalAmt) {
+          rawPaid = explicitPaid;
+        } else if (explicitPaid === 0 && s.status !== "paid" && computedUnpaid) {
+          rawPaid = 0;
         } else {
-          const isExplicitPaid = (s.paymentMethod || "").toLowerCase() === "cash" || (s.paymentMethod || "").toLowerCase() === "bank" || s.status === "paid" || s.balance === 0;
-          rawPaid = isExplicitPaid ? totalAmt : (Number(s.amountReceived) || Number(s.amountPaid) || 0);
+          const isExplicitPaid = (s.paymentMethod || "").toLowerCase() === "cash" || (s.paymentMethod || "").toLowerCase() === "bank" || s.status === "paid" || s.balance === 0 || explicitPaid >= totalAmt;
+          rawPaid = isExplicitPaid ? totalAmt : explicitPaid;
         }
 
         paidAtCreation = Math.max(0, rawPaid - (linkedCashAmt + linkedBankAmt));
       }
 
       txs.push({
-        date: new Date(s.date || s.createdAt),
+        date: safeTxDate(s),
+        createdAtMs: getCreatedAtMs(s),
         debit: isReturn ? totalAmt : paidAtCreation,
         credit: isReturn ? 0 : totalAmt,
         voucherNo: s.invoiceNo,
@@ -111,7 +144,8 @@ export function calculateVendorBalance(
 
   pCashPayments.forEach((py: any) => {
     txs.push({
-      date: new Date(py.date || py.createdAt),
+      date: safeTxDate(py),
+      createdAtMs: getCreatedAtMs(py),
       debit: Number(py.amount) || 0,
       credit: 0,
       voucherNo: py.voucherNo || py.receiptNumber,
@@ -122,7 +156,8 @@ export function calculateVendorBalance(
 
   pBankPayments.forEach((py: any) => {
     txs.push({
-      date: new Date(py.date || py.createdAt),
+      date: safeTxDate(py),
+      createdAtMs: getCreatedAtMs(py),
       debit: Number(py.amount) || 0,
       credit: 0,
       voucherNo: py.voucherNo || py.chequeNo || py.instrumentNo,
@@ -133,7 +168,8 @@ export function calculateVendorBalance(
 
   pCashReceipts.forEach((r: any) => {
     txs.push({
-      date: new Date(r.date || r.createdAt),
+      date: safeTxDate(r),
+      createdAtMs: getCreatedAtMs(r),
       debit: 0,
       credit: Number(r.amount) || 0,
       voucherNo: r.receiptNumber,
@@ -144,7 +180,8 @@ export function calculateVendorBalance(
 
   pBankReceipts.forEach((r: any) => {
     txs.push({
-      date: new Date(r.date || r.createdAt),
+      date: safeTxDate(r),
+      createdAtMs: getCreatedAtMs(r),
       debit: 0,
       credit: Number(r.amount) || 0,
       voucherNo: r.receiptNumber || r.instrumentNo,
@@ -153,8 +190,8 @@ export function calculateVendorBalance(
     });
   });
 
-  // Sort chronologically
-  txs.sort((a, b) => a.date.getTime() - b.date.getTime());
+  // Sort strictly First-In, First-Ordered (by transaction date, tie-broken by creation time)
+  txs.sort(compareChronologicalFIFO);
 
   let totalDebit = 0;
   let totalCredit = 0;
@@ -233,20 +270,29 @@ export function calculateCustomerBalance(
           .filter((r: any) => r.instrumentNo === invNo || r.invoiceId === s._id || (r.narration && String(r.narration).toLowerCase().includes(invNo.toLowerCase())))
           .reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0) : 0;
 
-        const isCredit = (s.paymentMethod || "").toLowerCase() === "credit" || s.isCreditBill;
+        const isCredit = (s.paymentMethod || "").toLowerCase() === "credit" || s.isCreditBill || s.isOnCredit || String(s.paymentTerms || "").toLowerCase().includes("credit");
+        const explicitRecv = Number(s.amountReceived) || Number(s.amountPaid) || 0;
+        const computedUnpaid = Number(s.balance ?? Math.max(0, totalAmt - explicitRecv)) > 0;
         let rawPaid = 0;
-        if (isCredit) {
-          rawPaid = Number(s.amountReceived) || Number(s.amountPaid) || 0;
+        if (isWalkIn) {
+          rawPaid = totalAmt;
+        } else if (isCredit) {
+          rawPaid = explicitRecv;
+        } else if (explicitRecv > 0 && explicitRecv < totalAmt) {
+          rawPaid = explicitRecv;
+        } else if (explicitRecv === 0 && s.status !== "paid" && computedUnpaid) {
+          rawPaid = 0;
         } else {
-          const isExplicitPaid = (s.paymentMethod || "").toLowerCase() === "cash" || (s.paymentMethod || "").toLowerCase() === "bank" || s.status === "paid" || s.balance === 0;
-          rawPaid = isExplicitPaid ? totalAmt : (Number(s.amountReceived) || Number(s.amountPaid) || 0);
+          const isExplicitPaid = (s.paymentMethod || "").toLowerCase() === "cash" || (s.paymentMethod || "").toLowerCase() === "bank" || s.status === "paid" || s.balance === 0 || explicitRecv >= totalAmt;
+          rawPaid = isExplicitPaid ? totalAmt : explicitRecv;
         }
 
         paidAtCreation = Math.max(0, rawPaid - (linkedCashAmt + linkedBankAmt));
       }
 
       txs.push({
-        date: new Date(s.date || s.createdAt),
+        date: safeTxDate(s),
+        createdAtMs: getCreatedAtMs(s),
         debit: isReturn ? 0 : totalAmt,
         credit: isReturn ? totalAmt : paidAtCreation,
         voucherNo: s.invoiceNo,
@@ -258,7 +304,8 @@ export function calculateCustomerBalance(
 
   pCashReceipts.forEach((r: any) => {
     txs.push({
-      date: new Date(r.date || r.createdAt),
+      date: safeTxDate(r),
+      createdAtMs: getCreatedAtMs(r),
       debit: 0,
       credit: Number(r.amount) || 0,
       voucherNo: r.receiptNumber,
@@ -269,7 +316,8 @@ export function calculateCustomerBalance(
 
   pBankReceipts.forEach((r: any) => {
     txs.push({
-      date: new Date(r.date || r.createdAt),
+      date: safeTxDate(r),
+      createdAtMs: getCreatedAtMs(r),
       debit: 0,
       credit: Number(r.amount) || 0,
       voucherNo: r.receiptNumber || r.instrumentNo,
@@ -280,7 +328,8 @@ export function calculateCustomerBalance(
 
   pCashPayments.forEach((py: any) => {
     txs.push({
-      date: new Date(py.date || py.createdAt),
+      date: safeTxDate(py),
+      createdAtMs: getCreatedAtMs(py),
       debit: Number(py.amount) || 0,
       credit: 0,
       voucherNo: py.voucherNo,
@@ -291,7 +340,8 @@ export function calculateCustomerBalance(
 
   pBankPayments.forEach((py: any) => {
     txs.push({
-      date: new Date(py.date || py.createdAt),
+      date: safeTxDate(py),
+      createdAtMs: getCreatedAtMs(py),
       debit: Number(py.amount) || 0,
       credit: 0,
       voucherNo: py.voucherNo || py.chequeNo,
@@ -300,8 +350,8 @@ export function calculateCustomerBalance(
     });
   });
 
-  // Sort chronologically
-  txs.sort((a, b) => a.date.getTime() - b.date.getTime());
+  // Sort strictly First-In, First-Ordered (by transaction date, tie-broken by creation time)
+  txs.sort(compareChronologicalFIFO);
 
   let totalDebit = 0;
   let totalCredit = 0;
@@ -407,13 +457,18 @@ export function calculateCashBankPosition(
   allInvoices.forEach((i: any) => {
     if (["sale", "non_tax_sale", "pos", "challan"].includes(i.type) && i.status !== "cancelled" && i.status !== "Cancelled") {
       const total = Number(i.totalAmount) || 0;
-      const isCredit = (i.paymentMethod || "").toLowerCase() === "credit" || i.isCreditBill;
-      const amtRecv = Number(i.amountReceived) || 0;
-      if (isCredit) {
+      const isCredit = (i.paymentMethod || "").toLowerCase() === "credit" || i.isCreditBill || i.isOnCredit;
+      const amtRecv = Number(i.amountReceived) || Number(i.amountPaid) || 0;
+      const custNameLower = String(i.customerName || i.partyName || (typeof i.partyId === "object" ? i.partyId?.name : "") || "").toLowerCase();
+      const isWalkInInv = !i.partyId || custNameLower.includes("walk-in") || custNameLower.includes("walking") || custNameLower.includes("walk in");
+      const computedUnpaid = Number(i.balance ?? Math.max(0, total - amtRecv)) > 0;
+      if (isWalkInInv) {
+        receiptsFromSales += total;
+      } else if (isCredit || (amtRecv > 0 && amtRecv < total) || (amtRecv === 0 && i.status !== "paid" && computedUnpaid)) {
         receiptsFromSales += Math.min(total, amtRecv);
       } else {
-        const isPaid = (i.paymentMethod || "").toLowerCase() === "cash" || (i.paymentMethod || "").toLowerCase() === "bank" || i.status === "paid" || i.balance === 0;
-        receiptsFromSales += isPaid ? total : Math.min(total, Math.max(amtRecv, Number(i.amountPaid) || 0));
+        const isPaid = (i.paymentMethod || "").toLowerCase() === "cash" || (i.paymentMethod || "").toLowerCase() === "bank" || i.status === "paid" || i.balance === 0 || amtRecv >= total;
+        receiptsFromSales += isPaid ? total : Math.min(total, amtRecv);
       }
     }
   });
@@ -515,7 +570,8 @@ export function calculateCashBankLedger(
   otherIncomes: any[] = [],
   expenses: any[] = [],
   salaryAdvances: any[] = [],
-  salaryLoans: any[] = []
+  salaryLoans: any[] = [],
+  journalEntries: any[] = []
 ): { txs: CashBankTransaction[], closing: number } {
   const txs: CashBankTransaction[] = [];
   
@@ -531,13 +587,18 @@ export function calculateCashBankLedger(
     const isCredit = (i.paymentMethod || "").toLowerCase() === "credit" || i.isCreditBill;
     
     if (isSale) {
-      const amtRecv = Number(i.amountReceived) || 0;
+      const custNameLower = String(i.customerName || i.partyName || (typeof i.partyId === "object" ? i.partyId?.name : "") || "").toLowerCase();
+      const isWalkInInv = !i.partyId || custNameLower.includes("walk-in") || custNameLower.includes("walking");
+      const amtRecv = Number(i.amountReceived) || Number(i.amountPaid) || 0;
+      const computedUnpaid = Number(i.balance ?? Math.max(0, total - amtRecv)) > 0;
       let paid = 0;
-      if (isCredit) {
+      if (isWalkInInv) {
+        paid = total;
+      } else if (isCredit || (amtRecv > 0 && amtRecv < total) || (amtRecv === 0 && i.status !== "paid" && computedUnpaid)) {
         paid = Math.min(total, amtRecv);
       } else {
-        const isPaidFull = (i.paymentMethod || "").toLowerCase() === "cash" || (i.paymentMethod || "").toLowerCase() === "bank" || i.status === "paid" || i.balance === 0;
-        paid = isPaidFull ? total : Math.min(total, Math.max(amtRecv, Number(i.amountPaid) || 0));
+        const isPaidFull = (i.paymentMethod || "").toLowerCase() === "cash" || (i.paymentMethod || "").toLowerCase() === "bank" || i.status === "paid" || i.balance === 0 || amtRecv >= total;
+        paid = isPaidFull ? total : Math.min(total, amtRecv);
       }
       if (paid > 0) {
         txs.push({
@@ -681,22 +742,70 @@ export function calculateCashBankLedger(
     });
   });
 
-  // 6. Other Incomes
+  // 6. Other Incomes (deduped across other_incomes / incomes collections, handling old & new field formats)
+  const seenIncomeIds = new Set<string>();
+  const seenIncomeVouchers = new Set<string>();
   otherIncomes.forEach(inc => {
+    if (inc.status === "Cancelled" || inc.status === "cancelled") return;
+    const rawId = String(inc._id || inc.id || "");
+    if (rawId) {
+      if (seenIncomeIds.has(rawId)) return;
+      seenIncomeIds.add(rawId);
+      seenIncomeVouchers.add(`INC-${rawId}`);
+    }
+    const amt = Number(inc.amount) || Number(inc.totalAmount) || Number(inc.netAmount) || 0;
+    if (amt <= 0) return;
+
+    const isBankIncome = String(inc.paymentMethod || "").toLowerCase().includes("bank");
     txs.push({
       date: new Date(inc.date || inc.createdAt),
-      voucherNo: inc.receiptNo || "OIV",
+      voucherNo: inc.receiptNo || inc.receiptNumber || inc.voucherNo || (rawId ? `INC-${rawId.slice(-6)}` : "OIV"),
       voucherType: "OIV",
       module: "Other Income",
-      accountTitle: inc.incomeCategory || "Income",
-      accountCode: "1111",
-      remarks: inc.narration || inc.remarks || "Other Income",
-      debit: Number(inc.amount) || 0,
+      accountTitle: inc.title || inc.incomeCategory || inc.incomeType || "Other Income",
+      accountCode: isBankIncome ? "1110" : "1111",
+      remarks: inc.description || inc.narration || inc.remarks || inc.title || "Other Income",
+      debit: amt,
       credit: 0,
       runningBalance: 0,
       source: "incomes"
     });
   });
+
+  // 6b. Catch any legacy / manual Journal Entries for Other Income (account 40002001) or Cash/Bank vouchers not tied to an existing Other Income / Invoice / Receipt doc
+  if (Array.isArray(journalEntries) && journalEntries.length > 0) {
+    const otherIncomeVoucherSet = new Set<string>();
+    journalEntries.forEach(je => {
+      const code = String(je.accountCode || "").trim();
+      const title = String(je.accountTitle || "").toLowerCase();
+      if ((code === "40002001" || title.includes("other income")) && Number(je.credit) > 0 && je.voucherNo) {
+        otherIncomeVoucherSet.add(String(je.voucherNo));
+      }
+    });
+
+    journalEntries.forEach(je => {
+      const code = String(je.accountCode || "").trim();
+      const vNo = String(je.voucherNo || "");
+      const isCashOrBank = ["1111", "00786", "1110"].includes(code);
+      if (!isCashOrBank) return;
+      if (seenIncomeVouchers.has(vNo)) return;
+      if (otherIncomeVoucherSet.has(vNo) && Number(je.debit) > 0) {
+        txs.push({
+          date: new Date(je.date || je.createdAt),
+          voucherNo: vNo || "JV-OI",
+          voucherType: "OIV",
+          module: "Other Income",
+          accountTitle: "Other Income (Journal)",
+          accountCode: code,
+          remarks: je.remarks || je.narration || "Other Income Receipt",
+          debit: Number(je.debit) || 0,
+          credit: 0,
+          runningBalance: 0,
+          source: "journal_entries"
+        });
+      }
+    });
+  }
 
   // 7. Expenses
   expenses.forEach(e => {

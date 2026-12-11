@@ -1,6 +1,7 @@
 import { fail, ok } from "@/lib/api";
-import { getDocuments, getDocumentById, createDocument } from "@/lib/firestore/genericRepository";
+import { getDocuments, createDocument } from "@/lib/firestore/genericRepository";
 import { recalculatePartyBalance, postCashPaymentJournalEntries } from "@/services/posting/invoicePostingHelper";
+import { findExistingActiveVoucher, findNextVoucherNo, normalizeVoucherKey, withVoucherSaveLock } from "@/lib/voucherIdempotency";
 
 export async function GET() {
   try {
@@ -44,67 +45,71 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    const explicitKey = normalizeVoucherKey(body.voucherNo);
+    const lockKey = explicitKey ? `cash_payments:${explicitKey}` : "";
 
-    if (!body.voucherNo || body.voucherNo === "Auto-generated") {
-      const existing = await getDocuments("cash_payments");
-      let attempt = existing.length + 1;
-      let isUnique = false;
-      while (!isUnique) {
-        const candidate = `CPV-${attempt.toString().padStart(5, "0")}`;
-        const match = existing.find((e: any) => e.voucherNo === candidate);
-        if (!match) {
-          body.voucherNo = candidate;
-          isUnique = true;
-        } else attempt++;
+    const result = await withVoucherSaveLock(lockKey, async () => {
+      const existingList = await getDocuments("cash_payments");
+
+      if (!body.voucherNo || body.voucherNo === "Auto-generated") {
+        body.voucherNo = findNextVoucherNo(existingList, "CPV", ["voucherNo"]);
+      } else {
+        const dup = findExistingActiveVoucher(existingList, body.voucherNo, ["voucherNo"]);
+        if (dup) {
+          console.warn(`[Duplicate Cash Payment Guard] Prevented double save for ${body.voucherNo}. Returning existing record.`);
+          return { record: dup, isDuplicate: true };
+        }
       }
-    }
 
-    const paymentType = body.paymentType === "petty" ? "petty" : "party";
-    let amount = Number(body.amount ?? body.totalAmount) || 0;
-    const whtRate = Number(body.whtRate) || 0;
-    let whtAmount = Number(body.whtAmount) || 0;
+      const paymentType = body.paymentType === "petty" ? "petty" : "party";
+      let amount = Number(body.amount ?? body.totalAmount) || 0;
+      const whtRate = Number(body.whtRate) || 0;
+      let whtAmount = Number(body.whtAmount) || 0;
 
-    if (paymentType === "petty" && Array.isArray(body.contraLines) && body.contraLines.length) {
-      amount = body.contraLines.reduce((s: number, l: { amount?: number }) => s + (Number(l.amount) || 0), 0);
-      whtAmount = (amount * whtRate) / 100;
-    }
-
-    const netPaid = amount - whtAmount;
-    const partyId = body.partyId || body.vendorId || null;
-
-    const payload = {
-      voucherNo: body.voucherNo,
-      paymentType,
-      date: body.date,
-      partyId: partyId || null,
-      vendor: partyId ? String(partyId) : "",
-      cashAccountId: body.cashAccountId || null,
-      cashAccountTitle: body.cashAccountTitle || "",
-      reference: body.reference || "",
-      narration: body.narration || body.internalNotes || "",
-      jobId: body.jobId || null,
-      amount,
-      whtRate,
-      whtAmount,
-      netPaid,
-      notes: body.notes || body.internalNotes || "",
-      status: body.status || "Posted",
-      mode: paymentType === "petty" ? "Petty" : "Party",
-      partyPaymentType: body.partyPaymentType || "",
-      isRefund: !!body.isRefund,
-      contraLines: body.contraLines || [],
-    };
-
-    const row = await createDocument("cash_payments", payload);
-
-    if (row.status === "Posted") {
-      await postCashPaymentJournalEntries(row);
-      if (partyId) {
-        await recalculatePartyBalance(String(partyId));
+      if (paymentType === "petty" && Array.isArray(body.contraLines) && body.contraLines.length) {
+        amount = body.contraLines.reduce((s: number, l: { amount?: number }) => s + (Number(l.amount) || 0), 0);
+        whtAmount = (amount * whtRate) / 100;
       }
-    }
 
-    return ok(row, 201);
+      const netPaid = amount - whtAmount;
+      const partyId = body.partyId || body.vendorId || null;
+
+      const payload = {
+        voucherNo: body.voucherNo,
+        paymentType,
+        date: body.date,
+        partyId: partyId || null,
+        vendor: partyId ? String(partyId) : "",
+        cashAccountId: body.cashAccountId || null,
+        cashAccountTitle: body.cashAccountTitle || "",
+        reference: body.reference || "",
+        narration: body.narration || body.internalNotes || "",
+        jobId: body.jobId || null,
+        amount,
+        whtRate,
+        whtAmount,
+        netPaid,
+        notes: body.notes || body.internalNotes || "",
+        status: body.status || "Posted",
+        mode: paymentType === "petty" ? "Petty" : "Party",
+        partyPaymentType: body.partyPaymentType || "",
+        isRefund: !!body.isRefund,
+        contraLines: body.contraLines || [],
+      };
+
+      const row = await createDocument("cash_payments", payload);
+
+      if (row.status === "Posted") {
+        await postCashPaymentJournalEntries(row);
+        if (partyId) {
+          await recalculatePartyBalance(String(partyId));
+        }
+      }
+
+      return { record: row, isDuplicate: false };
+    });
+
+    return ok(result.record, result.isDuplicate ? 200 : 201);
   } catch (e) {
     return fail((e as Error).message);
   }

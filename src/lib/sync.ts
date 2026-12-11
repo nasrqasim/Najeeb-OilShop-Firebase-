@@ -27,7 +27,7 @@ export async function runSyncQueue() {
     } catch (e) {
       await offlineDB.syncQueue.update(job.id, {
         status: "failed",
-        retries: job.retries + 1,
+        retries: (job.retries || 0) + 1,
         lastError: (e as Error).message,
       });
     }

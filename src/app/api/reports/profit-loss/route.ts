@@ -1,5 +1,6 @@
 import { ok } from "@/lib/api";
 import { getDocuments } from "@/lib/firestore/genericRepository";
+import { computeCanonicalFIFOPnL } from "@/lib/fifoProfitEngine";
 
 function getLineQty(line: any, item: any): number {
   const cartons = Number(line.cartons) || 0;
@@ -66,48 +67,21 @@ export async function GET(req: Request) {
 
     const accountMap = new Map((accounts || []).map((a: any) => [String(a.code), a]));
 
-    const periodInvoices = (allInvoices || []).filter((inv: any) => {
-      if (inv.status === "cancelled" || inv.status === "Cancelled") return false;
-      const t = new Date(inv.date || inv.createdAt || 0).getTime();
-      return t >= fromTime && t <= toTime;
-    });
-
     // -------------------------------------------------------------
-    // Step 1: Product / Invoice Profit (Trading Gross Profit)
+    // Step 1: Product / Invoice Profit (Trading Gross Profit) - Strict FIFO
+    // Canonical calculation shared across Item-wise, Invoice-wise, and P&L
     // -------------------------------------------------------------
-    const SALE_TYPES = new Set(["sale", "non_tax_sale", "pos", "pos_counter_sale"]);
-    const SALE_RETURN_TYPES = new Set(["sale_return", "non_tax_sale_return", "pos_return"]);
-
-    const itemMap = new Map<string, any>((items || []).map((i: any) => [String(i._id || i.id), i]));
-    (items || []).forEach((i: any) => {
-      if (i.code) itemMap.set(String(i.code), i);
+    const canonicalResult = computeCanonicalFIFOPnL(allInvoices, allInvoices, items, [], {
+      fromDate: fromDate || undefined,
+      toDate: toDate || undefined,
     });
 
-    let salesRevenue = 0;
-    let totalCogs = 0;
-
-    periodInvoices.forEach((inv: any) => {
-      const invType = String(inv.type || "").toLowerCase();
-      const isSale = SALE_TYPES.has(invType);
-      const isReturn = SALE_RETURN_TYPES.has(invType);
-      if (!isSale && !isReturn) return;
-
-      const factor = isReturn ? -1 : 1;
-      const invAmt = Number(inv.totalAmount || inv.total || inv.netAmount || 0);
-      salesRevenue += invAmt * factor;
-
-      (inv.lines || []).forEach((line: any) => {
-        const rawItemId = typeof line.itemId === "object" ? line.itemId?._id : line.itemId;
-        const item = itemMap.get(String(rawItemId)) || itemMap.get(String(line.itemCode || line.code || ""));
-        const qty = getLineQty(line, item);
-        const purchaseRate = Number(item?.purchaseRate ?? line.purchaseRate ?? line.cost ?? 0);
-        totalCogs += (qty * purchaseRate) * factor;
-      });
-    });
-
-    // If totalCogs became negative due to edge cases, keep minimum 0
-    if (totalCogs < 0) totalCogs = 0;
-    const grossProfit = salesRevenue - totalCogs;
+    const salesRevenue = canonicalResult.summary.salesRevenue;
+    const totalCogs = canonicalResult.summary.cogs;
+    const grossProfit = canonicalResult.summary.grossProfit;
+    const goodsSalesRevenue = canonicalResult.summary.goodsSalesRevenue;
+    const washServicesRevenue = canonicalResult.summary.washServicesRevenue;
+    const washServicesCount = canonicalResult.summary.washServicesCount;
 
     // -------------------------------------------------------------
     // Step 2: Less Operating Expenses (Hamare Apnay Expenses)
@@ -230,6 +204,9 @@ export async function GET(req: Request) {
     const report = {
       // Step 1: Sales Trading Profit (Product / Invoice profit)
       salesRevenue,
+      goodsSalesRevenue,
+      washServicesRevenue,
+      washServicesCount,
       cogs: totalCogs,
       grossProfit,
 

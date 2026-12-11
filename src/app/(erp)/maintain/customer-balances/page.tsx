@@ -55,7 +55,12 @@ export default function CustomerBalancesPage() {
       const res = await fetch("/api/parties?type=customer");
       const json = await res.json();
       if (json.ok) {
-        setCustomers(json.data);
+        // Exclude Walk-in (Cash) counter accounts from customer balances ledger
+        const nonWalkIns = (json.data || []).filter((c: any) => {
+          const n = (c.name || c.companyName || "").toLowerCase();
+          return !n.includes("walk-in") && !n.includes("walking") && !n.includes("walk in");
+        });
+        setCustomers(nonWalkIns);
       }
     } catch (e) {
       console.error(e);
@@ -198,6 +203,7 @@ export default function CustomerBalancesPage() {
             const isReturn = s.type === "sale_return" || s.type === "non_tax_sale_return";
             txs.push({
               date: new Date(s.date || s.createdAt),
+              createdAtMs: new Date(s.createdAt || s.updatedAt || s.date || 0).getTime(),
               voucherNo: s.invoiceNo,
               type: isReturn ? "Sale Return" : "Sale Invoice",
               remarks: s.notes || (isReturn ? "Goods Returned" : `Sales invoice posted (${s.paymentMethod || 'Credit'})`),
@@ -215,6 +221,7 @@ export default function CustomerBalancesPage() {
           if (match) {
             txs.push({
               date: new Date(r.date || r.createdAt),
+              createdAtMs: new Date(r.createdAt || r.updatedAt || r.date || 0).getTime(),
               voucherNo: r.receiptNumber,
               type: "Cash Receipt",
               remarks: r.remarks || "Payment received via Cash",
@@ -232,6 +239,7 @@ export default function CustomerBalancesPage() {
           if (match) {
             txs.push({
               date: new Date(r.date || r.createdAt),
+              createdAtMs: new Date(r.createdAt || r.updatedAt || r.date || 0).getTime(),
               voucherNo: r.receiptNumber,
               type: "Bank Receipt",
               remarks: r.remarks || `Payment received via Bank - Account ${r.bankAccount || ""}`,
@@ -242,8 +250,12 @@ export default function CustomerBalancesPage() {
         });
       }
 
-      // Sort all transactions chronologically
-      txs.sort((a, b) => a.date.getTime() - b.date.getTime());
+      // Sort all transactions strictly First-In, First-Ordered
+      txs.sort((a, b) => {
+        const diff = a.date.getTime() - b.date.getTime();
+        if (diff !== 0) return diff;
+        return (a.createdAtMs || 0) - (b.createdAtMs || 0);
+      });
       setLedgerTransactions(txs);
     } catch (err) {
       console.error("Error loading ledger:", err);
@@ -544,16 +556,19 @@ export default function CustomerBalancesPage() {
 
       {/* Search & Add Section */}
       <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden mb-8">
-        <div className="p-6 bg-white dark:bg-slate-900 flex flex-col md:flex-row gap-4 items-center justify-between">
-          <div className="relative flex-1 max-w-xl">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={18} />
-            <input 
-              type="text" 
-              placeholder="Search by customer name, contact, phone, location..." 
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-12 pr-4 py-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-bold focus:bg-white dark:focus:bg-slate-900 outline-none transition-all dark:text-white"
-            />
+        <div className="p-6 bg-white dark:bg-slate-900 flex flex-col md:flex-row gap-4 items-end justify-between">
+          <div className="flex-1 max-w-xl w-full space-y-1">
+            <label className="text-[9px] font-black text-slate-400 dark:text-[#94A3B8] uppercase tracking-widest block">👥 Search Customer</label>
+            <div className="relative">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={18} />
+              <input 
+                type="text" 
+                placeholder="Search by customer name, contact, phone, location..." 
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-12 pr-4 py-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm font-bold focus:bg-white dark:focus:bg-slate-900 outline-none transition-all dark:text-white"
+              />
+            </div>
           </div>
           <div className="flex items-center gap-3">
             <button 

@@ -12,14 +12,21 @@ interface ERPLayoutProps {
   user: {
     name: string;
     role: string;
+    permissions?: string[];
   };
 }
 
 export default function ERPLayout({ children, user }: ERPLayoutProps) {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const pathname = usePathname();
   const isDashboard = pathname === "/dashboard";
+
+  // Auto-close mobile navigation drawer on route transition
+  useEffect(() => {
+    setIsMobileNavOpen(false);
+  }, [pathname]);
 
   // Widget visibility — only active on dashboard
   const { visibility, toggle } = useWidgetVisibility();
@@ -68,8 +75,7 @@ export default function ERPLayout({ children, user }: ERPLayoutProps) {
     };
   }, []);
 
-  // Pass widget visibility down to children via a data attribute on body
-  // so the dashboard page can read it via a custom event
+  // Pass widget visibility down to children via a custom event
   useEffect(() => {
     if (isDashboard) {
       window.dispatchEvent(new CustomEvent("widget-visibility-changed", { detail: visibility }));
@@ -80,14 +86,19 @@ export default function ERPLayout({ children, user }: ERPLayoutProps) {
   const isSalesUser = r === "salesuser" || r === "sales_user";
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#0F172A] flex flex-col lg:flex-row">
       <CommandPalette isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} userRole={user.role} />
-      <Sidebar user={{ name: user.name, role: user.role }} />
+      <Sidebar 
+        user={{ name: user.name, role: user.role }} 
+        isOpen={isMobileNavOpen}
+        onClose={() => setIsMobileNavOpen(false)}
+      />
       
-      <div className="flex-1 ml-64 flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 w-full lg:ml-64 flex flex-col min-h-screen">
         <TopBar 
           title="Dashboard" 
           onSearchClick={() => setIsSearchOpen(true)}
+          onToggleNav={() => setIsMobileNavOpen(prev => !prev)}
           widgetVisibility={isDashboard && !isSalesUser ? visibility : undefined}
           onWidgetToggle={isDashboard && !isSalesUser ? toggle : undefined}
           user={{ 
@@ -97,8 +108,8 @@ export default function ERPLayout({ children, user }: ERPLayoutProps) {
           }} 
         />
         
-        <main className="flex-1 p-6 overflow-y-auto flex flex-col">
-          <div className="flex-1">
+        <main className="flex-1 p-3 sm:p-4 lg:p-6 overflow-y-auto flex flex-col pb-20 lg:pb-6">
+          <div className="flex-1 min-w-0">
             {children}
           </div>
           <footer className="w-full mt-8 pt-4 border-t border-slate-200 dark:border-slate-800 text-center">

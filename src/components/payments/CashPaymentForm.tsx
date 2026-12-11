@@ -53,24 +53,28 @@ export default function CashPaymentForm({ onClose, initialData }: CashPaymentFor
 
   const [availableAccounts, setAvailableAccounts] = useState<AccountLike[]>([]);
   const [availableParties, setAvailableParties] = useState<PartyLike[]>([]);
+  const [banks, setBanks] = useState<any[]>([]);
   const [jobs, setJobs] = useState<{ _id: string; title?: string; name?: string }[]>([]);
 
   useEffect(() => {
     const fetchAll = async () => {
       try {
-        const [acctRes, partyRes, jobRes] = await Promise.all([
+        const [acctRes, partyRes, jobRes, bankRes] = await Promise.all([
           fetch("/api/accounts"),
           fetch("/api/parties"),
           fetch("/api/jobs"),
+          fetch("/api/banks"),
         ]);
-        const [acctJson, partyJson, jobJson] = await Promise.all([
+        const [acctJson, partyJson, jobJson, bankJson] = await Promise.all([
           acctRes.json(),
           partyRes.json(),
           jobRes.json(),
+          bankRes.json(),
         ]);
         if (acctJson.ok) setAvailableAccounts(acctJson.data);
         if (partyJson.ok) setAvailableParties(partyJson.data);
         if (jobJson.ok) setJobs(jobJson.data);
+        if (bankJson.ok) setBanks(bankJson.data || []);
       } catch (e) {
         console.error(e);
       }
@@ -312,18 +316,28 @@ export default function CashPaymentForm({ onClose, initialData }: CashPaymentFor
                   />
                 </div>
                 <div className="space-y-1.5 md:col-span-2">
-                  <label className="text-[10px] font-black text-slate-400 uppercase">Cash Account *</label>
+                  <label className="text-[10px] font-black text-slate-400 uppercase">Payment Account (Cash / Bank) *</label>
                   <select
                     value={formData.cashAccountId}
                     onChange={(e) => setFormData({ ...formData, cashAccountId: e.target.value })}
-                    className="w-full px-4 py-3 border rounded-xl text-sm font-bold"
+                    className="w-full px-4 py-3 border rounded-xl text-sm font-bold bg-white dark:bg-slate-900"
+                    required
                   >
-                    <option value="">Select cash account...</option>
-                    {cashAccounts.map((a) => (
-                      <option key={a._id} value={a._id}>
-                        {a.code} - {a.title || a.name || "Cash Account"} (Rs. {(a.openingBalance || 0).toLocaleString()})
-                      </option>
-                    ))}
+                    <option value="">Select Payment Account (Cash / Bank)...</option>
+                    <optgroup label="💵 Cash in Hand">
+                      {cashAccounts.map((a) => (
+                        <option key={a._id} value={a._id}>
+                          💵 {a.code ? `${a.code} - ` : ""}{a.title || a.name || "Cash Account"}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="🏦 Bank & Digital Accounts">
+                      {banks.map((b) => (
+                        <option key={b._id || b.id} value={b._id || b.id}>
+                          🏦 {b.name} {b.accountNo ? `(${b.accountNo})` : ""} - PKR {(b.balance || 0).toLocaleString()}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
 

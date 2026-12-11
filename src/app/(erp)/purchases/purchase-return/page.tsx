@@ -6,6 +6,7 @@ import PurchaseReturnDetails from "@/components/purchases/PurchaseReturnDetails"
 import ERPPageHeader from "@/components/erp/ui/ERPPageHeader";
 import { Plus, Search, Filter, Eye, Edit, Trash2, RotateCcw, Link2, AlertCircle, CheckCircle2, Printer, FileSpreadsheet } from "lucide-react";
 import { exportToExcel, printPage } from "@/lib/excel";
+import { compareInvoicesDesc } from "@/lib/invoiceSort";
 
 
 export default function PurchaseReturnPage() {
@@ -23,7 +24,7 @@ export default function PurchaseReturnPage() {
     try {
       const res = await fetch("/api/invoices?type=purchase_return", { cache: "no-store" });
       const json = await res.json();
-      if (json.ok) setReturns(json.data);
+      if (json.ok && Array.isArray(json.data)) setReturns([...json.data].sort(compareInvoicesDesc));
     } catch (e) {
       console.error(e);
     } finally {
@@ -97,7 +98,7 @@ export default function PurchaseReturnPage() {
     const matchesDate = !filterDate || retDateStr === filterDate;
     
     return matchesSearch && matchesStatus && matchesDate;
-  });
+  }).sort(compareInvoicesDesc);
 
   return (
     <div className="space-y-6">

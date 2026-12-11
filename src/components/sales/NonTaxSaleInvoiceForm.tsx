@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import ItemSearchInput from "@/components/erp/ui/ItemSearchInput";
+import ERPModal from "@/components/erp/ui/ERPModal";
 import {
   Plus, 
   Trash2, 
@@ -79,22 +80,33 @@ export default function NonTaxSaleInvoiceForm({ onClose, initialData }: NonTaxSa
   const [employees, setEmployees] = useState<any[]>([]);
   const [locations, setLocations] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
+  const [banks, setBanks] = useState<any[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [creditLimitPrompt, setCreditLimitPrompt] = useState<{
+    status: string;
+    assignedLimit: number;
+    currentBalance: number;
+    currentInvoiceAmount: number;
+    projectedTotal: number;
+  } | null>(null);
 
   const fetchData = async () => {
     try {
-      const [itemsRes, partiesRes, employeesRes, locationsRes, accountsRes] = await Promise.all([
+      const [itemsRes, partiesRes, employeesRes, locationsRes, accountsRes, banksRes] = await Promise.all([
         fetch("/api/items"),
         fetch("/api/parties"),
         fetch("/api/employees"),
         fetch("/api/locations"),
-        fetch("/api/accounts")
+        fetch("/api/accounts"),
+        fetch("/api/banks")
       ]);
-      const [itemsJson, partiesJson, employeesJson, locationsJson, accountsJson] = await Promise.all([
+      const [itemsJson, partiesJson, employeesJson, locationsJson, accountsJson, banksJson] = await Promise.all([
         itemsRes.json(),
         partiesRes.json(),
         employeesRes.json(),
         locationsRes.json(),
-        accountsRes.json()
+        accountsRes.json(),
+        banksRes.json()
       ]);
       
       if (itemsJson.ok) setAvailableItems(itemsJson.data);
@@ -102,6 +114,7 @@ export default function NonTaxSaleInvoiceForm({ onClose, initialData }: NonTaxSa
       if (employeesJson.ok) setEmployees(employeesJson.data);
       if (locationsJson.ok) setLocations(locationsJson.data);
       if (accountsJson.ok) setAccounts(accountsJson.data);
+      if (banksJson.ok) setBanks(banksJson.data);
     } catch (e) { console.error(e); }
   };
 
@@ -184,11 +197,37 @@ export default function NonTaxSaleInvoiceForm({ onClose, initialData }: NonTaxSa
     }));
   };
 
-  const handleSave = async (status: string) => {
+  const handleSave = async (status: string, bypassCreditCheck = false) => {
+    if (isSaving) return;
     if (!formData.customerId) return alert("Please select a customer");
     if (items.some(i => !i.itemId)) return alert("Please select items for all rows");
 
     const isEdit = initialData && initialData._id;
+    const cust = customers.find(c => c._id === formData.customerId);
+    const isWalkIn = (cust?.name || cust?.companyName || "").toLowerCase().includes("walk-in");
+    const amtRecvToSave = isWalkIn ? grandTotal : (Number(formData.amountReceived) || 0);
+    const unpaidAddition = Math.max(0, grandTotal - amtRecvToSave - (formData.useAdvance ? Number(formData.advanceAmountUsed) || 0 : 0));
+
+    if (!bypassCreditCheck && !isWalkIn && status.toLowerCase() !== "cancelled" && cust) {
+      const assignedLimit = Number(cust.creditLimit) || 0;
+      if (assignedLimit > 0) {
+        const existingSavedDue = isEdit
+          ? Math.max(0, (Number(initialData.totalAmount) || 0) - (Number(initialData.amountReceived) || 0) - (initialData.useAdvance ? Number(initialData.advanceAmountUsed) || 0 : 0))
+          : 0;
+        const currentBalance = Math.max(0, (Number(cust.balance) || 0) - existingSavedDue);
+        const projectedTotal = currentBalance + unpaidAddition;
+        if (projectedTotal > assignedLimit && unpaidAddition > 0) {
+          setCreditLimitPrompt({
+            status,
+            assignedLimit,
+            currentBalance,
+            currentInvoiceAmount: unpaidAddition,
+            projectedTotal,
+          });
+          return;
+        }
+      }
+    }
     const payload = {
       ...formData,
       type: "non_tax_sale",
@@ -213,13 +252,17 @@ export default function NonTaxSaleInvoiceForm({ onClose, initialData }: NonTaxSa
       subTotal,
       discountAmount: totalDiscount,
       totalAmount: grandTotal,
-      balance: grandTotal - formData.amountReceived - (formData.useAdvance ? Number(formData.advanceAmountUsed) : 0),
-      paymentAccountId: formData.paymentAccountId || undefined,
-      status: status.toLowerCase(),
+      amountReceived: amtRecvToSave,
+      balance: unpaidAddition,
+      isCreditBill: !isWalkIn && unpaidAddition > 0.01,
+      paymentMethod: !isWalkIn && unpaidAddition > 0.01 && amtRecvToSave <= 0 ? "Credit" : (formData.paymentAccountId ? "Bank" : "Cash"),
+      paymentAccountId: formData.paymentAccountId || (unpaidAddition > 0.01 && amtRecvToSave <= 0 ? "credit" : "cash"),
+      status: status.toLowerCase() === "posted" && grandTotal > 0 && unpaidAddition <= 0.01 ? "paid" : status.toLowerCase(),
       useAdvance: formData.useAdvance,
       advanceAmountUsed: formData.useAdvance ? Number(formData.advanceAmountUsed) : 0
     };
 
+    setIsSaving(true);
     try {
       const url = isEdit ? `/api/invoices/${initialData._id}` : "/api/invoices";
       const res = await fetch(url, {
@@ -237,6 +280,8 @@ export default function NonTaxSaleInvoiceForm({ onClose, initialData }: NonTaxSa
     } catch (e) {
       console.error(e);
       alert("Failed to save invoice");
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -259,14 +304,14 @@ export default function NonTaxSaleInvoiceForm({ onClose, initialData }: NonTaxSa
           </div>
         </div>
         <div className="flex items-center space-x-3">
-          <button type="button" onClick={onClose} className="px-4 py-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800 rounded-lg flex items-center transition-all border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
+          <button type="button" onClick={onClose} disabled={isSaving} className="px-4 py-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800 rounded-lg flex items-center transition-all border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm disabled:opacity-50">
             <X size={16} className="mr-2" /> Cancel
           </button>
-          <button type="button" onClick={() => handleSave("draft")} className="px-4 py-2 text-sm font-bold text-white bg-maroon-800 hover:bg-maroon-900 rounded-lg flex items-center shadow-lg shadow-maroon-800/10 transition-all">
-            <Save size={16} className="mr-2" /> Save Draft
+          <button type="button" onClick={() => !isSaving && handleSave("draft")} disabled={isSaving} className="px-4 py-2 text-sm font-bold text-white bg-maroon-800 hover:bg-maroon-900 rounded-lg flex items-center shadow-lg shadow-maroon-800/10 transition-all disabled:opacity-50">
+            <Save size={16} className="mr-2" /> {isSaving ? "Saving..." : "Save Draft"}
           </button>
-          <button type="button" onClick={() => handleSave("posted")} className="px-4 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg flex items-center shadow-lg shadow-emerald-600/10 transition-all">
-            <CheckCircle2 size={16} className="mr-2" /> Post Invoice
+          <button type="button" onClick={() => !isSaving && handleSave("posted")} disabled={isSaving} className="px-4 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg flex items-center shadow-lg shadow-emerald-600/10 transition-all disabled:opacity-50">
+            <CheckCircle2 size={16} className="mr-2" /> {isSaving ? "Posting..." : "Post Invoice"}
           </button>
         </div>
       </div>
@@ -486,12 +531,21 @@ export default function NonTaxSaleInvoiceForm({ onClose, initialData }: NonTaxSa
                 </div>
               )}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Payment Account</label>
+                <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Payment Account / Channel</label>
                 <select value={formData.paymentAccountId} onChange={(e) => setFormData({...formData, paymentAccountId: e.target.value})} className="w-full px-4 py-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 rounded-2xl text-sm font-bold focus:bg-white dark:focus:bg-slate-900 dark:bg-slate-900 focus:border-emerald-600 outline-none transition-all">
-                  <option value="">-- Choose Account --</option>
-                  {accounts.map(acc => (
-                    <option key={acc._id} value={acc._id}>{acc.name}</option>
-                  ))}
+                  <option value="">-- Choose Account / Bank --</option>
+                  <optgroup label="💵 Cash & General Accounts">
+                    {accounts.map(acc => (
+                      <option key={acc._id} value={acc._id}>{acc.name}</option>
+                    ))}
+                  </optgroup>
+                  {banks.length > 0 && (
+                    <optgroup label="🏦 Bank Accounts">
+                      {banks.map(b => (
+                        <option key={b._id} value={b._id}>{b.bankName} - {b.accountTitle || b.accountNumber}</option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
             </div>
@@ -502,6 +556,62 @@ export default function NonTaxSaleInvoiceForm({ onClose, initialData }: NonTaxSa
           </div>
         </section>
       </div>
+
+      {creditLimitPrompt && (
+        <ERPModal
+          isOpen={Boolean(creditLimitPrompt)}
+          onClose={() => setCreditLimitPrompt(null)}
+          title="⚠️ Credit Limit Increase"
+          size="md"
+        >
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60">
+              <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                This will increase the balance of party above the assigned credit limit.
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-[#334155] bg-slate-50 dark:bg-[#243247] divide-y divide-slate-200 dark:divide-[#334155] text-xs font-bold">
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-600 dark:text-[#94A3B8]">🛡️ Assigned Credit Limit:</span>
+                <span className="font-black text-slate-900 dark:text-[#F8FAFC] font-mono">PKR {Math.round(creditLimitPrompt.assignedLimit).toLocaleString()}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-600 dark:text-[#94A3B8]">💰 Current Balance:</span>
+                <span className="font-black text-slate-900 dark:text-[#F8FAFC] font-mono">PKR {Math.round(creditLimitPrompt.currentBalance).toLocaleString()}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-600 dark:text-[#94A3B8]">🧾 Current Invoice Amount:</span>
+                <span className="font-black text-sky-700 dark:text-[#38BDF8] font-mono">+ PKR {Math.round(creditLimitPrompt.currentInvoiceAmount).toLocaleString()}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3 bg-rose-50/70 dark:bg-rose-950/30 rounded-b-xl">
+                <span className="font-black text-rose-800 dark:text-rose-300">🧮 Total Balance After This Invoice:</span>
+                <span className="font-black text-base text-rose-700 dark:text-rose-400 font-mono">PKR {Math.round(creditLimitPrompt.projectedTotal).toLocaleString()}</span>
+              </div>
+            </div>
+            <p className="text-xs font-black text-slate-700 dark:text-[#E2E8F0] text-center">Do you want to continue?</p>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setCreditLimitPrompt(null)}
+                className="px-5 py-2.5 rounded-xl text-xs font-black bg-slate-200 hover:bg-slate-300 dark:bg-[#243247] dark:hover:bg-[#2B3A52] text-slate-800 dark:text-[#F8FAFC] border border-slate-300 dark:border-[#334155]"
+              >
+                ❌ No
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const statusToSave = creditLimitPrompt.status;
+                  setCreditLimitPrompt(null);
+                  handleSave(statusToSave, true);
+                }}
+                className="px-5 py-2.5 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg"
+              >
+                ✅ Yes
+              </button>
+            </div>
+          </div>
+        </ERPModal>
+      )}
     </div>
   );
 }

@@ -67,9 +67,11 @@ export default function ThermalReceipt({
     ? data.partyName
     : "Walk-in Customer";
 
-  const phoneNo = (companyInfo?.phone && companyInfo.phone.trim() !== "-")
-    ? companyInfo.phone
-    : "03108444612";
+  const rawCompanyPhone = String(companyInfo?.phone || "").trim();
+  const cleanCompanyDigits = rawCompanyPhone.replace(/[^0-9]/g, "");
+  const phoneNo = (rawCompanyPhone && rawCompanyPhone !== "-" && !["03108444612", "03152914836", "03158060240"].includes(cleanCompanyDigits))
+    ? rawCompanyPhone
+    : "03335411558";
 
   const receiptNo = data.invoiceNo || data.poNumber || data.referenceNo || data.receiptNo || data.voucherNo || "8047";
   const operatorName = data.operatorName || data.salesPerson || companyInfo?.userName || "Administrator";

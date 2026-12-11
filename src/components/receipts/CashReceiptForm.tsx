@@ -42,6 +42,7 @@ export default function CashReceiptForm({ onClose, initialData }: CashReceiptFor
 
   const [availableAccounts, setAvailableAccounts] = useState<AccountLike[]>([]);
   const [availableParties, setAvailableParties] = useState<PartyLike[]>([]);
+  const [banks, setBanks] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
   const [previewParty, setPreviewParty] = useState<PartyLike | null>(null);
@@ -69,22 +70,25 @@ export default function CashReceiptForm({ onClose, initialData }: CashReceiptFor
   useEffect(() => {
     const fetchAll = async () => {
       try {
-        const [acctRes, partyRes, empRes, jobRes] = await Promise.all([
+        const [acctRes, partyRes, empRes, jobRes, bankRes] = await Promise.all([
           fetch("/api/accounts"),
           fetch("/api/parties"),
           fetch("/api/employees"),
-          fetch("/api/jobs")
+          fetch("/api/jobs"),
+          fetch("/api/banks")
         ]);
-        const [acctJson, partyJson, empJson, jobJson] = await Promise.all([
+        const [acctJson, partyJson, empJson, jobJson, bankJson] = await Promise.all([
           acctRes.json(),
           partyRes.json(),
           empRes.json(),
-          jobRes.json()
+          jobRes.json(),
+          bankRes.json()
         ]);
         if (acctJson.ok) setAvailableAccounts(acctJson.data);
         if (partyJson.ok) setAvailableParties(partyJson.data);
         if (empJson.ok) setEmployees(empJson.data);
         if (jobJson.ok) setJobs(jobJson.data);
+        if (bankJson.ok) setBanks(bankJson.data || []);
       } catch (e) {
         console.error("Error fetching lookups:", e);
       }
@@ -436,7 +440,7 @@ export default function CashReceiptForm({ onClose, initialData }: CashReceiptFor
             )}
 
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Cash Account * (with Balance)</label>
+              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Receipt Account (Cash / Bank) *</label>
               <select
                 value={formData.cashAccountId}
                 onChange={(e) => {
@@ -445,12 +449,21 @@ export default function CashReceiptForm({ onClose, initialData }: CashReceiptFor
                 }}
                 className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-bold focus:ring-4 focus:ring-maroon-800/10 transition-all outline-none"
               >
-                <option value="">Search cash accounts...</option>
-                {cashAccounts.map(a => (
-                  <option key={a._id} value={a._id}>
-                    {a.title || a.name || "Cash Account"} (Rs. {(a.openingBalance || 0).toLocaleString()})
-                  </option>
-                ))}
+                <option value="">Select Receipt Account (Cash / Bank)...</option>
+                <optgroup label="💵 Cash in Hand">
+                  {cashAccounts.map(a => (
+                    <option key={a._id} value={a._id}>
+                      💵 {a.title || a.name || "Cash Account"}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="🏦 Bank & Digital Accounts">
+                  {banks.map(b => (
+                    <option key={b._id || b.id} value={b._id || b.id}>
+                      🏦 {b.name} {b.accountNo ? `(${b.accountNo})` : ""} - PKR {(b.balance || 0).toLocaleString()}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </div>
 

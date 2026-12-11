@@ -11,7 +11,6 @@ import SalesIntelligence from "@/components/dashboard/SalesIntelligence";
 import InventoryIntelligence from "@/components/dashboard/InventoryIntelligence";
 import CashFlowManagement from "@/components/dashboard/CashFlowManagement";
 import DecisionSupport from "@/components/dashboard/DecisionSupport";
-import OperationalMetrics from "@/components/dashboard/OperationalMetrics";
 import { WIDGET_KEYS, WidgetKey } from "@/components/dashboard/WidgetVisibilityPanel";
 import WebsiteSnapshot from "@/components/dashboard/WebsiteSnapshot";
 
@@ -23,7 +22,6 @@ const DEFAULT_VISIBILITY: Record<WidgetKey, boolean> = {
   inventoryIntelligence: true,
   cashFlow: true,
   decisionSupport: true,
-  operationalMetrics: true,
   activityFeed: true,
 };
 
@@ -36,6 +34,7 @@ interface DashboardClientContentProps {
 
 export default function DashboardClientContent({ userName, userRole }: DashboardClientContentProps) {
   const [visibility, setVisibility] = useState<Record<WidgetKey, boolean>>(DEFAULT_VISIBILITY);
+  const [remoteRefreshNonce, setRemoteRefreshNonce] = useState(0);
   const [selectedDate, setSelectedDate] = useState(() => {
     const d = new Date();
     const year = d.getFullYear();
@@ -68,7 +67,12 @@ export default function DashboardClientContent({ userName, userRole }: Dashboard
       if (e.detail) setVisibility(e.detail);
     };
     window.addEventListener("widget-visibility-changed", handler);
-    return () => window.removeEventListener("widget-visibility-changed", handler);
+    const onRemoteUpdate = () => setRemoteRefreshNonce((n) => n + 1);
+    window.addEventListener("erp-remote-data-updated", onRemoteUpdate);
+    return () => {
+      window.removeEventListener("widget-visibility-changed", handler);
+      window.removeEventListener("erp-remote-data-updated", onRemoteUpdate);
+    };
   }, []);
 
   const show = (key: WidgetKey) => visibility[key];
@@ -80,7 +84,7 @@ export default function DashboardClientContent({ userName, userRole }: Dashboard
     return (
       <div className="space-y-8 pb-12">
         {/* Hero always visible */}
-        <DashboardHero userName={userName} />
+        <DashboardHero userName={userName} selectedDate={selectedDate} />
 
         {/* Daily Report Date Selector */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-sm">
@@ -129,7 +133,7 @@ export default function DashboardClientContent({ userName, userRole }: Dashboard
   return (
     <div className="space-y-8 pb-12">
       {/* Hero always visible */}
-      <DashboardHero userName={userName} />
+      <DashboardHero userName={userName} selectedDate={selectedDate} />
 
       {/* Daily Report Date Selector */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-sm">
@@ -165,7 +169,7 @@ export default function DashboardClientContent({ userName, userRole }: Dashboard
       {show("activityFeed") && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <div className="lg:col-span-2">
-            <ActivityFeed />
+            <ActivityFeed key={`af-${remoteRefreshNonce}`} />
           </div>
           <div>
             <QuickActions />
@@ -174,37 +178,28 @@ export default function DashboardClientContent({ userName, userRole }: Dashboard
       )}
 
       {/* Quick Reports */}
-      {show("executiveSummary") && <QuickReports />}
+      {show("executiveSummary") && <QuickReports key={`qr-${remoteRefreshNonce}`} />}
 
       {/* Financial Health + Sales Intelligence */}
       {(show("financialHealth") || show("salesIntelligence")) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {show("financialHealth") && <FinancialHealth />}
-          {show("salesIntelligence") && <SalesIntelligence />}
+          {show("financialHealth") && <FinancialHealth key={`fh-${remoteRefreshNonce}`} />}
+          {show("salesIntelligence") && <SalesIntelligence key={`si-${remoteRefreshNonce}`} />}
         </div>
       )}
 
       {/* Inventory Intelligence + Cash Flow */}
       {(show("inventoryIntelligence") || show("cashFlow")) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {show("inventoryIntelligence") && <InventoryIntelligence />}
-          {show("cashFlow") && <CashFlowManagement />}
+          {show("inventoryIntelligence") && <InventoryIntelligence key={`ii-${remoteRefreshNonce}`} />}
+          {show("cashFlow") && <CashFlowManagement key={`cf-${remoteRefreshNonce}`} />}
         </div>
       )}
 
-      {/* Decision Support + Operational Metrics */}
-      {(show("decisionSupport") || show("operationalMetrics")) && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {show("decisionSupport") && (
-            <div className="lg:col-span-2">
-              <DecisionSupport />
-            </div>
-          )}
-          {show("operationalMetrics") && (
-            <div>
-              <OperationalMetrics />
-            </div>
-          )}
+      {/* Decision Support */}
+      {show("decisionSupport") && (
+        <div className="w-full">
+          <DecisionSupport key={`ds-${remoteRefreshNonce}`} />
         </div>
       )}
 

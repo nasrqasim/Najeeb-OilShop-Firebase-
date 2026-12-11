@@ -92,7 +92,7 @@ export default function BlackCopperS4C({
             {companyInfo?.address || "Main Road, Al Hadeed Traders Market"}
           </p>
           <p className="text-[10px] text-slate-500 font-bold">
-            Tel: {companyInfo?.phone || "03108444612"} {companyInfo?.city ? `| City: ${companyInfo.city}` : ""}
+            Tel: {(() => { const p = String(companyInfo?.phone || "").replace(/[^0-9]/g, ""); return p && !["03108444612", "03152914836", "03158060240"].includes(p) ? companyInfo.phone : "03335411558"; })()} {companyInfo?.city ? `| City: ${companyInfo.city}` : ""}
           </p>
           {companyInfo?.ntn && (
             <p className="text-[10px] text-slate-500 font-bold">NTN: {companyInfo.ntn}</p>

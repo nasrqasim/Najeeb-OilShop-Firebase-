@@ -50,6 +50,7 @@ export const erpModules: ERPNavItem[] = [
       { title: "Print Formats", href: "/settings/print-formats", roles: ["admin"] },
       { title: "Inventory Movement", href: "/settings/inventory-movement", roles: ["admin"] },
       { title: "Backup & Export", href: "/settings/backup", roles: ["admin"] },
+      { title: "Sync Status / Sync Center", href: "/settings/sync-status", roles: ["admin", "salesman", "dataentry"] },
       { title: "Wipe All Data", href: "/settings/wipe-data", roles: ["admin"] },
     ]
   },
@@ -63,9 +64,8 @@ export const erpModules: ERPNavItem[] = [
       { title: "Customer Balances", href: "/maintain/customer-balances", roles: ["admin", "dataentry"] },
       { title: "Vendors", href: "/maintain/vendors", roles: ["admin", "dataentry"] },
       { title: "Banks", href: "/maintain/banks", roles: ["admin", "dataentry"] },
+      { title: "Bank Ledger", href: "/reports/bank-ledger", roles: ["admin", "dataentry"] },
       { title: "Items / Products", href: "/maintain/items", roles: ["admin", "dataentry"] },
-      { title: "Chart of Inventory", href: "/inventory/chart", roles: ["admin", "dataentry"] },
-      { title: "Inventory Locations", href: "/maintain/locations", roles: ["admin", "dataentry"] },
       { title: "Employees", href: "/maintain/employees", roles: ["admin", "dataentry"] },
       { title: "Regions", href: "/maintain/regions", roles: ["admin", "dataentry"] },
       { title: "Opening Balances", href: "/maintain/opening-balances", roles: ["admin", "dataentry"] },
@@ -197,7 +197,6 @@ export const erpModules: ERPNavItem[] = [
           { title: "Invoice-wise Profit & Loss", href: "/reports/sales/invoice-profit-loss", roles: ["admin", "salesman"] },
           { title: "Customer Balances", href: "/reports/sales/customer-balances", roles: ["admin", "salesman"] },
           { title: "Sales Intelligence", href: "/reports/sales/sales-intelligence", roles: ["admin", "salesman"] },
-          { title: "Operational Metrics", href: "/reports/sales/operational-metrics", roles: ["admin", "salesman"] },
         ]
       },
       {
@@ -216,6 +215,7 @@ export const erpModules: ERPNavItem[] = [
         href: "/reports/financial",
         roles: ["admin", "salesman"],
         submenu: [
+          { title: "Bank Ledger (Khata)", href: "/reports/bank-ledger", roles: ["admin", "salesman"] },
           { title: "Ledger Report", href: "/reports/financial/ledger", roles: ["admin", "salesman"] },
           { title: "Trial Balance", href: "/reports/financial/trial-balance", roles: ["admin", "salesman"] },
           { title: "Profit & Loss", href: "/reports/financial/profit-loss", roles: ["admin", "salesman"] },

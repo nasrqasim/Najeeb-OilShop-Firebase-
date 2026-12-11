@@ -3,7 +3,7 @@
 import ERPReportLayout from "@/components/erp/reports/ERPReportLayout";
 import { Download, Printer, RefreshCw, Wallet, ArrowUpRight, ArrowDownRight, Activity, ChevronDown, ChevronRight, FileSpreadsheet } from "lucide-react";
 import { exportToExcel, printPage } from "@/lib/excel";
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 
 export default function CashFlowStatementReportPage() {
   const [fromDate, setFromDate] = useState(() => {
@@ -18,7 +18,7 @@ export default function CashFlowStatementReportPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
 
-  const handleGenerate = async () => {
+  const handleGenerate = useCallback(async () => {
     setIsLoading(true);
     setHasSearched(true);
     try {
@@ -30,7 +30,11 @@ export default function CashFlowStatementReportPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [fromDate, toDate]);
+
+  useEffect(() => {
+    handleGenerate();
+  }, [handleGenerate]);
 
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
     "operating": true,

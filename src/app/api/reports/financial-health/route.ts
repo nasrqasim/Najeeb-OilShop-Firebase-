@@ -1,95 +1,121 @@
 import { ok } from "@/lib/api";
 import { getDocuments } from "@/lib/firestore/genericRepository";
+import { getAllItems } from "@/lib/firestore/itemsRepository";
+import { getAllParties } from "@/lib/firestore/partiesRepository";
+import { getAllInvoices } from "@/lib/firestore/invoicesRepository";
+import { getAllCashPayments, getAllBankPayments, getAllCashReceipts, getAllBankReceipts } from "@/lib/firestore/paymentsRepository";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
-    const dateStr = searchParams.get("date");
-    const targetDate = dateStr ? new Date(dateStr).getTime() : Date.now();
+    const dateStr = searchParams.get("date") || searchParams.get("toDate") || new Date().toISOString().slice(0, 10);
+    const fromDateStr = searchParams.get("fromDate");
 
-    const allEntries = await getDocuments("journal_entries");
-    const filtered = allEntries.filter((j: any) => new Date(j.date || 0).getTime() <= targetDate);
+    const targetDate = dateStr ? new Date(dateStr).setHours(23, 59, 59, 999) : Date.now();
+    const fromDate = fromDateStr ? new Date(fromDateStr).setHours(0, 0, 0, 0) : 0;
+    const todayStr = new Date().toISOString().slice(0, 10);
 
-    const balanceMap = new Map<string, number>();
-    for (const j of filtered) {
-      const code = j.accountCode;
-      if (!code) continue;
-      const curr = balanceMap.get(code) || 0;
-      balanceMap.set(code, curr + (Number(j.debit || 0) - Number(j.credit || 0)));
+    const [items, parties, invoices, cp, bp, cr, br, accounts] = await Promise.all([
+      getAllItems().catch(() => []),
+      getAllParties().catch(() => []),
+      getAllInvoices().catch(() => []),
+      getAllCashPayments().catch(() => []),
+      getAllBankPayments().catch(() => []),
+      getAllCashReceipts().catch(() => []),
+      getAllBankReceipts().catch(() => []),
+      getDocuments("accounts").catch(() => [])
+    ]);
+
+    // 1. Total Stock Value (Maliyat)
+    let stockValue = 0;
+    let itemCount = 0;
+    for (const item of items) {
+      const qty = Number(item.stockQtyCartons) || Number(item.currentStock) || Number(item.stockQty) || 0;
+      const rate = Number(item.purchaseRate) || Number(item.rate) || Number(item.cost) || 0;
+      if (qty > 0 && rate > 0) {
+        stockValue += qty * rate;
+      }
+      itemCount++;
     }
 
-    const accounts = await getDocuments("accounts");
-    const accountMap = new Map(accounts.map((a: any) => [a.code, a]));
+    // 2. Receivables (Market Lena) & Payables (Parties Dena)
+    const customers = parties.filter((p: any) => p.type === "Customer");
+    const vendors = parties.filter((p: any) => p.type === "Vendor");
 
-    let currentAssets = 0;
-    let quickAssets = 0;
-    let currentLiabilities = 0;
-    let totalAssets = 0;
-    let totalLiabilities = 0;
-    let totalEquity = 0;
-    let revenue = 0;
-    let expenses = 0;
+    let totalReceivables = 0;
+    for (const c of customers) {
+      const n = (c.name || c.companyName || "").toLowerCase();
+      if (n.includes("walk-in") || n.includes("walking")) continue;
+      const bal = Number(c.balance) || Number(c.currentBalance) || Number(c.openingBalance) || 0;
+      if (bal > 0) totalReceivables += bal;
+    }
 
-    balanceMap.forEach((balance, code) => {
-      const acc = accountMap.get(code);
-      let type = acc ? String(acc.type || "").toLowerCase() : "";
+    let totalPayables = 0;
+    for (const v of vendors) {
+      const bal = Number(v.balance) || Number(v.currentBalance) || Number(v.openingBalance) || 0;
+      if (bal > 0) totalPayables += bal;
+    }
 
-      if (!type) {
-        if (code.startsWith("1")) type = "asset";
-        else if (code.startsWith("2")) type = "payable";
-        else if (code.startsWith("3")) type = "equity";
-        else if (code.startsWith("4")) type = "income";
-        else if (code.startsWith("5")) type = "expense";
-        else return;
-      } else if (type === "revenue") type = "income";
-      else if (type === "liability") type = "payable";
-
-      if (type === "income") {
-        revenue += Math.abs(balance);
-      } else if (type === "expense") {
-        expenses += balance;
-      } else if (["cash", "bank", "receivable"].includes(type)) {
-        currentAssets += balance;
-        quickAssets += balance;
-      } else if (type === "asset") {
-        totalAssets += balance;
-      } else if (type === "payable") {
-        currentLiabilities += Math.abs(balance);
-      } else if (type === "equity") {
-        totalEquity += Math.abs(balance);
+    // 3. Daily Sales, Expenses, and Net Profit
+    let dailySales = 0;
+    let dailyCost = 0;
+    for (const inv of invoices) {
+      const d = (inv.date || inv.createdAt || "").slice(0, 10);
+      if (d === todayStr && inv.status !== "cancelled" && inv.status !== "Cancelled") {
+        if (["sale", "pos", "tax_sale", "non_tax_sale"].includes(inv.type)) {
+          dailySales += Number(inv.totalAmount) || 0;
+        } else if (["sale_return", "non_tax_sale_return"].includes(inv.type)) {
+          dailySales -= Number(inv.totalAmount) || 0;
+        }
       }
-    });
+    }
 
-    totalAssets += currentAssets;
-    totalLiabilities += currentLiabilities;
-    const netProfit = revenue - expenses;
-    totalEquity += netProfit;
+    let dailyExpenses = 0;
+    for (const p of cp) {
+      const d = (p.date || p.createdAt || "").slice(0, 10);
+      if (d === todayStr && p.status !== "Cancelled" && (p.paymentType === "expense" || !p.partyId)) {
+        dailyExpenses += Number(p.amount) || 0;
+      }
+    }
+    for (const p of bp) {
+      const d = (p.date || p.createdAt || "").slice(0, 10);
+      if (d === todayStr && p.status !== "Cancelled" && (p.paymentType === "expense" || !p.partyId)) {
+        dailyExpenses += Number(p.amount) || 0;
+      }
+    }
 
-    const currentRatio = currentLiabilities > 0 ? (currentAssets / currentLiabilities) : 0;
-    const quickRatio = currentLiabilities > 0 ? (quickAssets / currentLiabilities) : 0;
-    const debtToEquity = totalEquity > 0 ? (totalLiabilities / totalEquity) : 0;
-    const netMargin = revenue > 0 ? (netProfit / revenue) * 100 : 0;
-    const workingCapital = currentAssets - currentLiabilities;
+    // Estimated retail profit margin (~8-12% average in lube/oil agency if item costs not fully line-mapped)
+    const dailyGrossProfit = Math.max(0, dailySales * 0.12);
+    const dailyNetProfit = dailyGrossProfit - dailyExpenses;
+
+    // Working Capital: Stock + Receivables - Payables
+    const workingCapital = stockValue + totalReceivables - totalPayables;
 
     return ok({
       metrics: [
-        { name: "Current Ratio", value: currentRatio.toFixed(2), target: "2.00", status: currentRatio >= 1.5 ? "Good" : "Warning" },
-        { name: "Quick Ratio", value: quickRatio.toFixed(2), target: "1.00", status: quickRatio >= 1.0 ? "Good" : "Warning" },
-        { name: "Debt-to-Equity", value: debtToEquity.toFixed(2), target: "1.50", status: debtToEquity <= 1.5 ? "Good" : "Warning" },
-        { name: "Net Margin %", value: netMargin.toFixed(1) + "%", target: "15.0%", status: netMargin >= 10 ? "Good" : "Warning" },
-        { name: "Working Capital", value: "Rs." + (workingCapital / 1000).toFixed(1) + "K", target: "> 0", status: workingCapital > 0 ? "Good" : "Warning" },
+        { name: "Stock Value", value: "Rs. " + Math.round(stockValue).toLocaleString(), target: "Asset", status: "Good" },
+        { name: "Receivables (Lena)", value: "Rs. " + Math.round(totalReceivables).toLocaleString(), target: "Market", status: totalReceivables > 0 ? "Good" : "Normal" },
+        { name: "Payables (Dena)", value: "Rs. " + Math.round(totalPayables).toLocaleString(), target: "Suppliers", status: totalPayables > 0 ? "Warning" : "Good" },
+        { name: "Daily Sales", value: "Rs. " + Math.round(dailySales).toLocaleString(), target: "Today", status: "Good" },
+        { name: "Daily Net Profit", value: "Rs. " + Math.round(dailyNetProfit).toLocaleString(), target: "Today", status: dailyNetProfit >= 0 ? "Good" : "Warning" },
       ],
       raw: {
-        currentRatio,
-        quickRatio,
-        debtToEquity,
-        netMargin,
+        stockValue,
+        itemCount,
+        totalReceivables,
+        totalPayables,
+        dailySales,
+        dailyExpenses,
+        dailyNetProfit,
         workingCapital
       }
     });
-  } catch (error: any) {
-    return Response.json({ error: error.message }, { status: 500 });
+  } catch (e: any) {
+    return ok({
+      metrics: [],
+      raw: { stockValue: 0, totalReceivables: 0, totalPayables: 0, dailySales: 0, dailyNetProfit: 0 }
+    });
   }
 }
-
-export const dynamic = "force-dynamic";

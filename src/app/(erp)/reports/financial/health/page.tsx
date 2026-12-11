@@ -1,25 +1,27 @@
 "use client";
 
 import ERPReportLayout from "@/components/erp/reports/ERPReportLayout";
-import { Download, Printer, Play, HeartPulse, Activity, Scale, Percent, Wallet, TrendingUp, AlertCircle, CheckCircle2, FileSpreadsheet } from "lucide-react";
+import { Download, Printer, Play, Boxes, Users, Truck, DollarSign, Wallet, TrendingUp, AlertCircle, CheckCircle2, FileSpreadsheet } from "lucide-react";
 import { exportToExcel, printPage } from "@/lib/excel";
-import { useState } from "react";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LineChart, Line, Cell, ReferenceLine } from 'recharts';
+import { useState, useEffect, useCallback } from "react";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts';
 
 export default function FinancialHealthReportPage() {
-  const [asOfDate, setAsOfDate] = useState(() => {
+  const [fromDate, setFromDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-01-01`;
+  });
+  const [toDate, setToDate] = useState(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   });
   const [report, setReport] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [hasSearched, setHasSearched] = useState(false);
 
-  const handleGenerate = async () => {
+  const handleGenerate = useCallback(async () => {
     setIsLoading(true);
-    setHasSearched(true);
     try {
-      const res = await fetch(`/api/reports/financial-health?date=${asOfDate}`);
+      const res = await fetch(`/api/reports/financial-health?fromDate=${fromDate}&toDate=${toDate}&date=${toDate}`);
       const json = await res.json();
       if (json.ok) setReport(json.data);
     } catch (e) {
@@ -27,47 +29,62 @@ export default function FinancialHealthReportPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [fromDate, toDate]);
 
-  const getMetricValue = (name: string) => report?.metrics.find((m: any) => m.name === name)?.value || "0";
+  useEffect(() => {
+    handleGenerate();
+  }, [handleGenerate]);
+
+  const raw = report?.raw || {};
 
   const stats = [
-    { title: "Current Ratio", value: getMetricValue("Current Ratio"), icon: Activity, iconColor: "text-emerald-600", iconBg: "bg-emerald-50" },
-    { title: "Quick Ratio", value: getMetricValue("Quick Ratio"), icon: Scale, iconColor: "text-blue-600", iconBg: "bg-blue-50" },
-    { title: "Debt-to-Equity", value: getMetricValue("Debt-to-Equity"), icon: TrendingUp, iconColor: "text-amber-600", iconBg: "bg-amber-50" },
-    { title: "Net Margin %", value: getMetricValue("Net Margin %"), icon: Percent, iconColor: "text-rose-600", iconBg: "bg-rose-50" },
-    { title: "Working Capital", value: getMetricValue("Working Capital"), icon: Wallet, iconColor: "text-purple-600", iconBg: "bg-purple-50" },
+    { title: "Stock Value (مالیت)", value: `Rs. ${Math.round(raw.stockValue || 0).toLocaleString()}`, icon: Boxes, iconColor: "text-amber-600", iconBg: "bg-amber-50" },
+    { title: "Market Receivables (لینا)", value: `Rs. ${Math.round(raw.totalReceivables || 0).toLocaleString()}`, icon: Users, iconColor: "text-emerald-600", iconBg: "bg-emerald-50" },
+    { title: "Party Payables (دینا)", value: `Rs. ${Math.round(raw.totalPayables || 0).toLocaleString()}`, icon: Truck, iconColor: "text-rose-600", iconBg: "bg-rose-50" },
+    { title: "Today's Sale (آج کی سیل)", value: `Rs. ${Math.round(raw.dailySales || 0).toLocaleString()}`, icon: DollarSign, iconColor: "text-blue-600", iconBg: "bg-blue-50" },
+    { title: "Daily Net Profit (خالص منافع)", value: `Rs. ${Math.round(raw.dailyNetProfit || 0).toLocaleString()}`, icon: TrendingUp, iconColor: raw.dailyNetProfit >= 0 ? "text-emerald-600" : "text-rose-600", iconBg: raw.dailyNetProfit >= 0 ? "bg-emerald-50" : "bg-rose-50" },
   ];
 
   const Filters = (
     <div className="space-y-4">
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
         <div className="space-y-1 lg:col-span-1">
-          <label className="text-[9px] font-black text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest">Financial Year</label>
+          <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Financial Year</label>
           <select className="w-full px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20">
             <option>Financial Year 2025-26...</option>
           </select>
         </div>
         <div className="space-y-1 lg:col-span-1">
-          <label className="text-[9px] font-black text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest">As of Date</label>
+          <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Date From</label>
           <input 
             type="date" 
             className="w-full px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20" 
-            value={asOfDate}
-            onChange={(e) => setAsOfDate(e.target.value)}
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
           />
         </div>
         <div className="space-y-1 lg:col-span-1">
-          <label className="text-[9px] font-black text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest">Date To</label>
-          <input type="date" className="w-full px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20" />
+          <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Date To (As of Date)</label>
+          <input 
+            type="date" 
+            className="w-full px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20" 
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+          />
         </div>
       </div>
       
       <div className="flex justify-end gap-2 mt-2">
-        <button className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 flex items-center justify-center gap-1.5">
+        <button 
+          onClick={() => exportToExcel(report?.metrics || [], "RetailFinancialHealth.xlsx")}
+          className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 flex items-center justify-center gap-1.5"
+        >
           <Download size={14} /> Export CSV
         </button>
-        <button className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 flex items-center justify-center gap-1.5">
+        <button 
+          onClick={printPage}
+          className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 flex items-center justify-center gap-1.5"
+        >
           <Printer size={14} /> Print
         </button>
         <button 
@@ -81,16 +98,17 @@ export default function FinancialHealthReportPage() {
     </div>
   );
 
-  const ratioData = [
-    { name: 'Current Ratio', value: report?.raw.currentRatio || 0, target: 2.00 },
-    { name: 'Quick Ratio', value: report?.raw.quickRatio || 0, target: 1.00 },
-    { name: 'Debt-Equity', value: report?.raw.debtToEquity || 0, target: 1.50 },
+  const chartData = [
+    { name: 'Stock Value', amount: raw.stockValue || 0 },
+    { name: 'Receivables (Lena)', amount: raw.totalReceivables || 0 },
+    { name: 'Payables (Dena)', amount: raw.totalPayables || 0 },
+    { name: 'Working Capital', amount: raw.workingCapital || 0 },
   ];
 
   return (
     <ERPReportLayout
-      title="Financial Health Report"
-      description="Analysis of key financial ratios, margins, and working capital indicators."
+      title="Retail Financial Health Report"
+      description="Tailored retail position for Al Hadeed Traders: Stock Valuation, Market Receivables, Supplier Payables, and Daily Net Profit."
       stats={stats}
       filters={Filters}
       actions={[
@@ -102,12 +120,12 @@ export default function FinancialHealthReportPage() {
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400">
             <div className="w-8 h-8 border-4 border-maroon-800 border-t-transparent rounded-full animate-spin mb-4"></div>
-            <p className="text-sm font-bold text-slate-600 dark:text-slate-300">Calculating health metrics...</p>
+            <p className="text-sm font-bold text-slate-600 dark:text-slate-300">Calculating retail metrics...</p>
           </div>
         ) : !report ? (
-          <div className="flex flex-col items-center justify-center py-24 text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50 dark:bg-slate-800/50/50 mx-4">
-            <HeartPulse size={48} className="mb-4 opacity-30" />
-            <p className="text-sm font-bold text-slate-600 dark:text-slate-300">Please generate the report to analyze financial health indicators</p>
+          <div className="flex flex-col items-center justify-center py-24 text-slate-400 border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50 mx-4">
+            <Boxes size={48} className="mb-4 opacity-30" />
+            <p className="text-sm font-bold text-slate-600 dark:text-slate-300">Please click Generate Report to inspect retail financial health</p>
           </div>
         ) : (
           <>
@@ -116,28 +134,26 @@ export default function FinancialHealthReportPage() {
                 <table className="w-full text-left border-collapse min-w-max">
                   <thead className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
                     <tr>
-                      <th className="px-4 py-3 text-[9px] font-black text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest">METRIC</th>
-                      <th className="px-4 py-3 text-[9px] font-black text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest text-right">CURRENT VALUE</th>
-                      <th className="px-4 py-3 text-[9px] font-black text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest text-right">TARGET</th>
-                      <th className="px-4 py-3 text-[9px] font-black text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest text-right">VS TARGET %</th>
-                      <th className="px-4 py-3 text-[9px] font-black text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">STATUS</th>
+                      <th className="px-4 py-3 text-[9px] font-black text-slate-400 uppercase tracking-widest">INDICATOR (اہم اشارے)</th>
+                      <th className="px-4 py-3 text-[9px] font-black text-slate-400 uppercase tracking-widest text-right">VALUE (رقم)</th>
+                      <th className="px-4 py-3 text-[9px] font-black text-slate-400 uppercase tracking-widest text-right">CLASSIFICATION</th>
+                      <th className="px-4 py-3 text-[9px] font-black text-slate-400 uppercase tracking-widest text-center">HEALTH STATUS</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {report.metrics.map((m: any) => (
-                      <tr key={m.name} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50/50 transition-colors">
-                        <td className="px-4 py-3 text-[11px] font-bold text-slate-800 dark:text-slate-100">{m.name}</td>
-                        <td className="px-4 py-3 text-[11px] font-black text-slate-800 dark:text-slate-100 text-right">{m.value}</td>
-                        <td className="px-4 py-3 text-[11px] font-medium text-slate-500 dark:text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500 text-right">{m.target}</td>
-                        <td className={`px-4 py-3 text-[11px] font-black text-right text-slate-400`}>-</td>
+                      <tr key={m.name} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                        <td className="px-4 py-3 text-xs font-bold text-slate-800 dark:text-slate-100">{m.name}</td>
+                        <td className="px-4 py-3 text-xs font-black text-slate-900 dark:text-white font-mono text-right">{m.value}</td>
+                        <td className="px-4 py-3 text-xs font-medium text-slate-500 dark:text-slate-400 text-right">{m.target}</td>
                         <td className="px-4 py-3 text-center">
-                            <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest flex items-center justify-center gap-1 w-20 mx-auto ${
-                                m.status === 'Good' ? 'bg-emerald-100 text-emerald-700' : 
-                                m.status === 'Warning' ? 'bg-amber-100 text-amber-700' : 'bg-rose-100 text-rose-700'
-                            }`}>
-                                {m.status === 'Good' ? <CheckCircle2 size={10} /> : <AlertCircle size={10} />}
-                                {m.status}
-                            </span>
+                          <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest inline-flex items-center gap-1 ${
+                            m.status === 'Good' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' : 
+                            m.status === 'Warning' ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400' : 'bg-slate-100 text-slate-700'
+                          }`}>
+                            {m.status === 'Good' ? <CheckCircle2 size={10} /> : <AlertCircle size={10} />}
+                            {m.status}
+                          </span>
                         </td>
                       </tr>
                     ))}
@@ -146,58 +162,19 @@ export default function FinancialHealthReportPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4">
-              <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 bg-white dark:bg-slate-900 shadow-sm">
-                <h3 className="text-xs font-black text-slate-800 dark:text-slate-100 mb-6 uppercase tracking-widest">Financial Ratios vs Targets</h3>
-                <div className="h-64">
-                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={ratioData} layout="vertical" margin={{ top: 5, right: 30, left: 60, bottom: 5 }}>
-                      <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-                      <XAxis type="number" tick={{fontSize: 10}} />
-                      <YAxis dataKey="name" type="category" tick={{fontSize: 10}} />
-                      <RechartsTooltip />
-                      <Bar dataKey="value" name="Current Value" fill="#881337" barSize={20} radius={[0, 4, 4, 0]} />
-                      <Bar dataKey="target" name="Target" fill="#e2e8f0" barSize={20} radius={[0, 4, 4, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 bg-white dark:bg-slate-900 shadow-sm">
-                <h3 className="text-xs font-black text-slate-800 dark:text-slate-100 mb-6 uppercase tracking-widest">Margin Trend (%)</h3>
-                <div className="h-64">
-                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={[
-                        { month: 'Jan', gross: 35, net: 15 },
-                        { month: 'Feb', gross: 38, net: 18 },
-                        { month: 'Mar', gross: 32, net: 18.5 },
-                    ]} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
+            <div className="p-4">
+              <div className="border border-slate-200 dark:border-slate-800 rounded-2xl p-6 bg-white dark:bg-slate-900 shadow-sm">
+                <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 mb-6 uppercase tracking-wider flex items-center gap-2">
+                  <Wallet size={16} className="text-maroon-800" /> Retail Capital & Position Overview
+                </h3>
+                <div className="h-72">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={chartData} margin={{ top: 10, right: 30, left: 40, bottom: 20 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="month" tick={{fontSize: 10}} />
-                      <YAxis tick={{fontSize: 10}} />
-                      <RechartsTooltip />
-                      <Legend verticalAlign="bottom" height={36} wrapperStyle={{ fontSize: '10px' }}/>
-                      <Line type="monotone" dataKey="gross" name="Gross Margin %" stroke="#881337" strokeWidth={3} dot={{ fill: '#881337', r: 4 }} />
-                      <Line type="monotone" dataKey="net" name="Net Margin %" stroke="#3b82f6" strokeWidth={3} dot={{ fill: '#3b82f6', r: 4 }} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              <div className="lg:col-span-2 border border-slate-200 dark:border-slate-800 rounded-xl p-4 bg-white dark:bg-slate-900 shadow-sm">
-                <h3 className="text-xs font-black text-slate-800 dark:text-slate-100 mb-6 uppercase tracking-widest">Working Capital Trend (Monthly)</h3>
-                <div className="h-64">
-                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={[
-                        { month: 'Jan', value: 800000 },
-                        { month: 'Feb', value: 1100000 },
-                        { month: 'Mar', value: 1200000 },
-                    ]} margin={{ top: 5, right: 30, left: 60, bottom: 5 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="month" tick={{fontSize: 10}} />
-                      <YAxis tick={{fontSize: 10}} />
-                      <RechartsTooltip formatter={(value) => `Rs. ${value}`} />
-                      <Bar dataKey="value" name="Working Capital" fill="#000000" barSize={60} radius={[4, 4, 0, 0]} />
+                      <XAxis dataKey="name" tick={{ fontSize: 11, fontWeight: 700 }} />
+                      <YAxis tick={{ fontSize: 10 }} />
+                      <RechartsTooltip formatter={(val: any) => `Rs. ${Number(val).toLocaleString()}`} />
+                      <Bar dataKey="amount" fill="#881337" barSize={50} radius={[6, 6, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

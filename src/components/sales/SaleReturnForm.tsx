@@ -5,6 +5,7 @@ import PrintTemplate from "@/components/print/PrintTemplate";
 import ItemSearchInput from "@/components/erp/ui/ItemSearchInput";
 import CustomerModal from "@/components/erp/maintain/CustomerModal";
 import ERPModal from "@/components/erp/ui/ERPModal";
+import { rankAndFilterCustomers } from "@/lib/partySearch";
 import { 
   Plus, 
   Trash2, 
@@ -459,17 +460,9 @@ export default function SaleReturnForm({ onClose, initialData }: SaleReturnFormP
 
   const displayedCustomers = useMemo(() => {
     if (!showCustomerSearch) return [];
-    const seen = new Set();
-    const result: any[] = [];
-    for (const c of customers) {
-      const id = c._id?.toString() || c.code || c.name;
-      if (!seen.has(id)) {
-        seen.add(id);
-        result.push(c);
-      }
-    }
-    return result;
-  }, [showCustomerSearch, customers]);
+    const searchQuery = formData.customerId ? "" : formData.customerName;
+    return rankAndFilterCustomers(allCustomers.length > 0 ? allCustomers : customers, searchQuery, 500);
+  }, [showCustomerSearch, formData.customerId, formData.customerName, allCustomers, customers]);
 
   useEffect(() => {
     setActiveCustomerIndex(0);
@@ -886,8 +879,10 @@ export default function SaleReturnForm({ onClose, initialData }: SaleReturnFormP
           </div>
 
           {/* Right Panel */}
-          <div className="col-span-12 lg:col-span-5 bg-[#fefce8] p-4 rounded border border-[#eab308] shadow-sm relative overflow-hidden">
-             <div className="absolute top-0 right-0 p-2 text-yellow-600 opacity-20"><User size={64}/></div>
+          <div className="col-span-12 lg:col-span-5 bg-[#fefce8] p-4 rounded border border-[#eab308] shadow-sm relative overflow-visible">
+             <div className="absolute inset-0 overflow-hidden rounded pointer-events-none">
+               <div className="absolute top-0 right-0 p-2 text-yellow-600 opacity-20"><User size={64}/></div>
+             </div>
              <h3 className="text-xs font-black text-yellow-800 uppercase tracking-widest mb-4 border-b border-yellow-200 pb-2">Customer Panel</h3>
              <div className="space-y-3 relative z-10">
                 <div className="flex items-center gap-3">
@@ -897,7 +892,7 @@ export default function SaleReturnForm({ onClose, initialData }: SaleReturnFormP
                     <div className="flex-1 relative">
                        <input 
                          type="text" 
-                         placeholder="Search Customer..." 
+                         placeholder="Search Customer Name..." 
                          value={formData.customerName} 
                          onFocus={(e) => { e.target.select(); setShowCustomerSearch(true); }}
                          onChange={e => { 
@@ -917,19 +912,23 @@ export default function SaleReturnForm({ onClose, initialData }: SaleReturnFormP
                        {showCustomerSearch && (
                          <>
                            <div className="fixed inset-0 z-40" onClick={() => setShowCustomerSearch(false)} />
-                           <div ref={customerListRef} className="absolute top-full left-0 w-full bg-white border border-slate-200 rounded shadow-xl z-50 max-h-48 overflow-auto mt-1">
-                               {displayedCustomers.map((c, idx) => (
+                           <div ref={customerListRef} className="absolute top-full right-0 min-w-full w-72 sm:w-80 bg-white border border-slate-200 rounded-lg shadow-2xl z-50 max-h-64 overflow-y-auto mt-1">
+                               {displayedCustomers.length === 0 ? (
+                                 <div className="px-3 py-3 text-xs text-slate-500 italic font-bold">
+                                   No customer found matching &quot;{formData.customerName}&quot;
+                                 </div>
+                               ) : displayedCustomers.map((c, idx) => (
                                  <div 
-                                   key={c._id} 
-                                   className={`px-3 py-2 text-xs cursor-pointer font-bold border-b relative z-50 transition-colors ${
+                                   key={c._id || idx} 
+                                   className={`px-3 py-2 text-xs cursor-pointer font-bold border-b last:border-b-0 relative z-50 transition-colors ${
                                      idx === activeCustomerIndex ? 'bg-yellow-100 text-yellow-900' : 'hover:bg-yellow-50 text-slate-800'
                                    }`} 
                                    onClick={() => {
-                                     setFormData({...formData, customerId: c._id, customerName: c.name, customerCode: c.code, customerAddress: c.address || "", customerTelephone: c.phone || "", customerBalance: c.balance || 0});
+                                     setFormData({...formData, customerId: c._id, customerName: c.name || c.companyName, customerCode: c.code, customerAddress: c.address || "", customerTelephone: c.phone || "", customerBalance: c.balance || 0});
                                      setShowCustomerSearch(false);
                                    }}
                                  >
-                                   {c.code} - {c.name}
+                                   <div className="truncate">{c.name || c.companyName}</div>
                                  </div>
                                ))}
                            </div>

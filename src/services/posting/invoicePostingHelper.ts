@@ -4,6 +4,8 @@ import {
   createDocument, 
   updateDocument, 
   deleteDocument,
+  batchDeleteDocuments,
+  getCachedCollectionIfFresh,
   query,
   where,
   collection,
@@ -32,6 +34,34 @@ async function getOrCreateTaxAccount() {
   return acc;
 }
 
+async function getPartyScopedDocs(collectionName: string, partyId: string): Promise<any[]> {
+  // If full collection is already warm in 60s server cache, reuse zero-read cached snapshot
+  const cached = getCachedCollectionIfFresh(collectionName);
+  if (cached) return cached;
+
+  // Otherwise run indexed party-scoped queries instead of scanning 100k+ collection documents
+  const [byPartyId, byVendor, byParty] = await Promise.all([
+    getDocuments(collectionName, [where("partyId", "==", partyId)]).catch(() => []),
+    collectionName === "invoices" || collectionName.includes("payment")
+      ? getDocuments(collectionName, [where("vendor", "==", partyId)]).catch(() => [])
+      : Promise.resolve([]),
+    collectionName.includes("receipt")
+      ? getDocuments(collectionName, [where("party", "==", partyId)]).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
+  const seen = new Set<string>();
+  const combined: any[] = [];
+  for (const docItem of [...byPartyId, ...byVendor, ...byParty]) {
+    const id = String(docItem._id || docItem.id || "");
+    if (!id || !seen.has(id)) {
+      if (id) seen.add(id);
+      combined.push(docItem);
+    }
+  }
+  return combined;
+}
+
 export async function recalculatePartyBalance(partyIdOrObj: any) {
   try {
     if (!partyIdOrObj) return;
@@ -52,11 +82,11 @@ export async function recalculatePartyBalance(partyIdOrObj: any) {
     }
 
     const [allInvoices, allCashReceipts, allBankReceipts, allCashPayments, allBankPayments] = await Promise.all([
-      getDocuments("invoices"),
-      getDocuments("cash_receipts"),
-      getDocuments("bank_receipts"),
-      getDocuments("cash_payments"),
-      getDocuments("bank_payments")
+      getPartyScopedDocs("invoices", partyId),
+      getPartyScopedDocs("cash_receipts", partyId),
+      getPartyScopedDocs("bank_receipts", partyId),
+      getPartyScopedDocs("cash_payments", partyId),
+      getPartyScopedDocs("bank_payments", partyId)
     ]);
 
     const isCustomer = party.type === "Customer";
@@ -80,12 +110,11 @@ export async function recalculatePartyBalance(partyIdOrObj: any) {
 
 export async function deleteJournalEntriesByInvoiceId(invoiceId: string) {
   try {
-    const entries = await getDocuments("journal_entries");
-    const toDelete = entries.filter((e: any) => String(e.invoiceId) === String(invoiceId));
-    for (const item of toDelete) {
-      if (item._id || item.id) {
-        await deleteDocument("journal_entries", item._id || item.id);
-      }
+    if (!invoiceId) return;
+    const matched = await getDocuments("journal_entries", [where("invoiceId", "==", String(invoiceId))]);
+    const ids = matched.map((e: any) => String(e._id || e.id || "")).filter(Boolean);
+    if (ids.length > 0) {
+      await batchDeleteDocuments("journal_entries", ids);
     }
   } catch (err) {
     console.warn("deleteJournalEntriesByInvoiceId error:", err);
@@ -93,10 +122,11 @@ export async function deleteJournalEntriesByInvoiceId(invoiceId: string) {
 }
 
 export async function deleteJournalEntriesByVoucherNo(voucherNo: string) {
-  const entries = await getDocuments("journal_entries");
-  const toDelete = entries.filter((e: any) => String(e.voucherNo) === String(voucherNo));
-  for (const item of toDelete) {
-    await deleteDocument("journal_entries", item._id);
+  if (!voucherNo) return;
+  const matched = await getDocuments("journal_entries", [where("voucherNo", "==", String(voucherNo))]);
+  const ids = matched.map((e: any) => String(e._id || e.id || "")).filter(Boolean);
+  if (ids.length > 0) {
+    await batchDeleteDocuments("journal_entries", ids);
   }
 }
 
@@ -125,11 +155,26 @@ export async function generateInvoiceJournalEntries(invoice: any) {
     }
   }
 
-  const isCash = paymentMethod === "Cash" || paymentMethod === "Card" || isWalkIn;
-  const isBank = paymentMethod === "Bank" || paymentMethod === "Online";
+  const amtRecv = Number(invoice.amountReceived) || Number(invoice.amountPaid) || 0;
+  const hasUnpaidBalance = Number(invoice.balance ?? Math.max(0, total - amtRecv)) > 0;
+  const isExplicitCredit = !isWalkIn && (
+    invoice.isCreditBill === true ||
+    invoice.isOnCredit === true ||
+    paymentMethod === "Credit" ||
+    String(invoice.paymentTerms || "").toLowerCase().includes("credit") ||
+    String(invoice.termsOfPayment || "").toLowerCase().includes("credit") ||
+    (total > 0 && amtRecv < total && invoice.status !== "paid" && hasUnpaidBalance)
+  );
 
-  const assetCode = (isCash || isWalkIn) ? (isBank ? "1110" : "1111") : "1100";
-  const assetTitle = (isCash || isWalkIn) ? (isBank ? "Bank" : "Cash") : "Accounts Receivable";
+  const isBank = !isExplicitCredit && (
+    paymentMethod === "Bank" || 
+    paymentMethod === "Online" || 
+    (invoice.paymentAccountId && invoice.paymentAccountId !== "cash" && invoice.paymentAccountId !== "credit")
+  );
+  const isCash = !isExplicitCredit && !isBank;
+
+  const assetCode = isExplicitCredit ? "1100" : (isBank ? "1110" : "1111");
+  const assetTitle = isExplicitCredit ? "Accounts Receivable" : (isBank ? "Bank" : "Cash");
 
   const liabilityCode = isCash ? "1111" : isBank ? "1110" : "2100";
   const liabilityTitle = isCash ? "Cash" : isBank ? "Bank" : "Accounts Payable";
@@ -161,8 +206,9 @@ export async function generateInvoiceJournalEntries(invoice: any) {
     ];
 
     if (assetCode === "1100" && invoice.amountReceived > 0) {
-      const recvMethod = invoice.paymentMethod === "Bank" ? "1110" : "1111";
-      const recvTitle = invoice.paymentMethod === "Bank" ? "Bank" : "Cash";
+      const isBankRecv = invoice.paymentMethod === "Bank" || (invoice.paymentAccountId && invoice.paymentAccountId !== "cash" && invoice.paymentAccountId !== "credit");
+      const recvMethod = isBankRecv ? "1110" : "1111";
+      const recvTitle = isBankRecv ? "Bank" : "Cash";
       entries.push({
         invoiceId: invoiceIdStr,
         voucherNo,
@@ -214,6 +260,25 @@ export async function generateInvoiceJournalEntries(invoice: any) {
 
     for (const entry of entries) {
       await createDocument("journal_entries", entry);
+    }
+
+    const bankTargetId = invoice.paymentAccountId && invoice.paymentAccountId !== "cash" 
+      ? String(invoice.paymentAccountId) 
+      : (invoice.bankId ? String(invoice.bankId) : null);
+
+    if (bankTargetId && isBank) {
+      const saleRecv = Number(invoice.amountReceived) > 0 ? Number(invoice.amountReceived) : (isWalkIn || invoice.status === "paid" ? total : 0);
+      if (saleRecv > 0) {
+        try {
+          const bank = await getDocumentById("banks", bankTargetId);
+          if (bank) {
+            const curBal = Number(bank.balance || 0);
+            await updateDocument("banks", bankTargetId, { balance: curBal + saleRecv });
+          }
+        } catch (bankErr) {
+          console.warn("Failed to update bank balance on sales invoice posting:", bankErr);
+        }
+      }
     }
   } else if (invoice.type === "sale_return" || invoice.type === "non_tax_sale_return") {
     const entries = [
@@ -360,6 +425,24 @@ export async function generateInvoiceJournalEntries(invoice: any) {
     for (const entry of entries) {
       await createDocument("journal_entries", entry);
     }
+
+    const bankTargetId = invoice.paymentAccountId && invoice.paymentAccountId !== "cash" 
+      ? String(invoice.paymentAccountId) 
+      : (invoice.bankId ? String(invoice.bankId) : null);
+
+    if (bankTargetId && isBank) {
+      if (paidPortion > 0) {
+        try {
+          const bank = await getDocumentById("banks", bankTargetId);
+          if (bank) {
+            const curBal = Number(bank.balance || 0);
+            await updateDocument("banks", bankTargetId, { balance: curBal - paidPortion });
+          }
+        } catch (bankErr) {
+          console.warn("Failed to update bank balance on purchase posting:", bankErr);
+        }
+      }
+    }
   } else if (invoice.type === "purchase_order" || invoice.type === "grn") {
     if (invoice.amountReceived > 0) {
       const payMethod = invoice.paymentMethod === "Bank" ? "1110" : "1111";
@@ -419,6 +502,25 @@ export async function generateInvoiceJournalEntries(invoice: any) {
     ];
     for (const entry of entries) {
       await createDocument("journal_entries", entry);
+    }
+
+    const bankTargetId = invoice.paymentAccountId && invoice.paymentAccountId !== "cash" 
+      ? String(invoice.paymentAccountId) 
+      : (invoice.bankId ? String(invoice.bankId) : null);
+
+    if (bankTargetId && isBank) {
+      const saleRecv = Number(invoice.amountReceived) > 0 ? Number(invoice.amountReceived) : (isWalkIn || invoice.status === "paid" ? total : 0);
+      if (saleRecv > 0) {
+        try {
+          const bank = await getDocumentById("banks", bankTargetId);
+          if (bank) {
+            const curBal = Number(bank.balance || 0);
+            await updateDocument("banks", bankTargetId, { balance: curBal + saleRecv });
+          }
+        } catch (bankErr) {
+          console.warn("Failed to update bank balance on sales invoice posting:", bankErr);
+        }
+      }
     }
   }
 
@@ -772,6 +874,38 @@ export async function postCashPaymentJournalEntries(payment: any) {
         partyType: ""
       });
     }
+  } else if (payment.accountId || payment.accountCode || payment.paymentType === "expense" || payment.paymentType === "Expense") {
+    let expCode = payment.accountCode || "5200";
+    let expTitle = payment.accountTitle || payment.account || "Operating Expense";
+    if (payment.accountId) {
+      const acc = await getDocumentById("accounts", String(payment.accountId));
+      if (acc) {
+        expCode = acc.code || expCode;
+        expTitle = acc.title || acc.name || expTitle;
+      }
+    }
+    entries.push({
+      date,
+      voucherNo: payment.voucherNo,
+      accountCode: expCode,
+      accountTitle: expTitle,
+      debit: amount,
+      credit: 0,
+      remarks,
+      partyId: null,
+      partyType: ""
+    });
+    entries.push({
+      date,
+      voucherNo: payment.voucherNo,
+      accountCode: cashCode,
+      accountTitle: cashTitle,
+      debit: 0,
+      credit: amount,
+      remarks,
+      partyId: null,
+      partyType: ""
+    });
   }
 
   for (const entry of entries) {
@@ -877,6 +1011,38 @@ export async function postBankPaymentJournalEntries(payment: any) {
       remarks,
       partyId,
       partyType
+    });
+    entries.push({
+      date,
+      voucherNo: payment.voucherNo,
+      accountCode: bankCode,
+      accountTitle: bankTitle,
+      debit: 0,
+      credit: amount,
+      remarks,
+      partyId: null,
+      partyType: ""
+    });
+  } else if (payment.accountId || payment.accountCode || payment.paymentType === "expense" || payment.paymentType === "Expense") {
+    let expCode = payment.accountCode || "5200";
+    let expTitle = payment.accountTitle || payment.account || "Operating Expense";
+    if (payment.accountId) {
+      const acc = await getDocumentById("accounts", String(payment.accountId));
+      if (acc) {
+        expCode = acc.code || expCode;
+        expTitle = acc.title || acc.name || expTitle;
+      }
+    }
+    entries.push({
+      date,
+      voucherNo: payment.voucherNo,
+      accountCode: expCode,
+      accountTitle: expTitle,
+      debit: amount,
+      credit: 0,
+      remarks,
+      partyId: null,
+      partyType: ""
     });
     entries.push({
       date,

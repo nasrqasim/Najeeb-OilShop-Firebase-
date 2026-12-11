@@ -1,7 +1,8 @@
 import { fail, ok } from "@/lib/api";
-import { getDocuments, createDocument } from "@/lib/firestore/genericRepository";
+import { getDocuments } from "@/lib/firestore/genericRepository";
 import { postBankReceipt } from "@/services/posting/transactionPosting";
 import { recalculatePartyBalance } from "@/services/posting/invoicePostingHelper";
+import { findExistingActiveVoucher, findNextVoucherNo, normalizeVoucherKey, withVoucherSaveLock } from "@/lib/voucherIdempotency";
 
 export async function GET() {
   try {
@@ -33,37 +34,41 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    const rawNo = body.voucherNo || body.receiptNumber;
+    const explicitKey = normalizeVoucherKey(rawNo);
+    const lockKey = explicitKey ? `bank_receipts:${explicitKey}` : "";
 
-    if (!body.voucherNo || body.voucherNo === "Auto-generated") {
-      const existing = await getDocuments("bank_receipts");
-      let attempt = existing.length + 1;
-      let isUnique = false;
-      while (!isUnique) {
-        const candidate = `BRV-${attempt.toString().padStart(5, "0")}`;
-        const match = existing.find((e: any) => e.receiptNumber === candidate || e.voucherNo === candidate);
-        if (!match) {
-          body.voucherNo = candidate;
-          isUnique = true;
-        } else {
-          attempt++;
+    const result = await withVoucherSaveLock(lockKey, async () => {
+      const existingList = await getDocuments("bank_receipts");
+
+      if (!rawNo || rawNo === "Auto-generated") {
+        body.voucherNo = findNextVoucherNo(existingList, "BRV", ["receiptNumber", "voucherNo"]);
+      } else {
+        body.voucherNo = rawNo;
+        const dup = findExistingActiveVoucher(existingList, rawNo, ["receiptNumber", "voucherNo"]);
+        if (dup) {
+          console.warn(`[Duplicate Bank Receipt Guard] Prevented double save for ${rawNo}. Returning existing record.`);
+          return { record: dup, isDuplicate: true };
         }
       }
-    }
 
-    const row = await postBankReceipt({
-      voucherNo: body.voucherNo,
-      date: body.date,
-      partyId: body.customerId || body.partyId,
-      bankId: body.bankAccountId || body.bankAccount,
-      amount: Number(body.totalAmount || body.amount || 0),
-      netAmount: Number(body.totalAmount || body.amount || 0),
-      narration: body.narration,
+      const row = await postBankReceipt({
+        voucherNo: body.voucherNo,
+        date: body.date,
+        partyId: body.customerId || body.partyId,
+        bankId: body.bankAccountId || body.bankAccount,
+        amount: Number(body.totalAmount || body.amount || 0),
+        netAmount: Number(body.totalAmount || body.amount || 0),
+        narration: body.narration,
+      });
+
+      const partyId = body.customerId || body.partyId;
+      if (partyId) await recalculatePartyBalance(String(partyId));
+
+      return { record: row, isDuplicate: false };
     });
 
-    const partyId = body.customerId || body.partyId;
-    if (partyId) await recalculatePartyBalance(String(partyId));
-
-    return ok(row, 201);
+    return ok(result.record, result.isDuplicate ? 200 : 201);
   } catch (e) {
     return fail((e as Error).message);
   }

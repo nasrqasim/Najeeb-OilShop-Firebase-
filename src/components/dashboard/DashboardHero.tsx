@@ -3,31 +3,33 @@
 import { 
   Plus, 
   ShoppingCart, 
-  BarChart3, 
-  Download, 
-  Search, 
-  Moon, 
-  Sun,
-  Bell,
-  FileText
+  TrendingUp,
+  Receipt,
+  ArrowDownRight,
+  DollarSign
 } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect } from "react";
-import ReorderNotificationBell from "@/components/erp/ReorderNotificationBell";
-
 
 interface DashboardHeroProps {
   userName: string;
+  selectedDate?: string;
 }
 
-export default function DashboardHero({ userName }: DashboardHeroProps) {
+export default function DashboardHero({ userName, selectedDate }: DashboardHeroProps) {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [time, setTime] = useState("");
   const [dateStr, setDateStr] = useState("");
-  const [healthScore, setHealthScore] = useState(0);
+  const [metrics, setMetrics] = useState({
+    todaySales: 0,
+    todayPurchases: 0,
+    todayExpenses: 0,
+    todayNetProfit: 0,
+  });
+
+  const DAILY_TARGET = 500000; // Rs. 5 Lakh Daily Sales Target
 
   useEffect(() => {
-    // Sync initial theme
     const savedTheme = localStorage.getItem("theme") as "light" | "dark" | null;
     if (savedTheme) setTheme(savedTheme);
 
@@ -47,248 +49,202 @@ export default function DashboardHero({ userName }: DashboardHeroProps) {
     updateClock();
     const clockInterval = setInterval(updateClock, 60000);
 
-    // Dynamic Business Health calculation from live dashboard data
-    fetch("/api/dashboard")
-      .then(res => res.json())
-      .then(json => {
-        if (json.ok) {
-          const d = json.data;
-          const hasActivity = (d.salesCount || 0) > 0 || (d.purchaseCount || 0) > 0 || (d.totalStockValue || 0) > 0;
-          if (!hasActivity) {
-            setHealthScore(0);
-          } else {
-            let score = 50;
-            if (d.totalSales > 0) score += 20;
-            if (d.totalStockValue > 0) score += 15;
-            if (d.workingCapital >= 0) score += 15;
-            setHealthScore(Math.min(100, score));
+    const loadMetrics = () => {
+      const params = new URLSearchParams();
+      if (selectedDate) params.set("date", selectedDate);
+      params.set("_t", String(Date.now()));
+      fetch(`/api/dashboard?${params.toString()}`, { cache: "no-store" })
+        .then(res => res.json())
+        .then(json => {
+          if (json.ok && json.data) {
+            const d = json.data;
+            const sales = Number(d.salesToday) || 0;
+            const purchases = Number(d.purchasesToday) || 0;
+            const expenses = Number(d.expensesToday) || 0;
+            const net = d.netProfitToday !== undefined ? Number(d.netProfitToday) : Math.round(sales - purchases - expenses);
+            setMetrics({
+              todaySales: sales,
+              todayPurchases: purchases,
+              todayExpenses: expenses,
+              todayNetProfit: net,
+            });
           }
-        }
-      })
-      .catch(() => setHealthScore(0));
+        })
+        .catch(err => console.error("Dashboard hero fetch error:", err));
+    };
+
+    loadMetrics();
+    window.addEventListener("dashboard-refresh", loadMetrics);
 
     return () => {
       window.removeEventListener("theme-changed", handleThemeChange as any);
+      window.removeEventListener("dashboard-refresh", loadMetrics);
       clearInterval(clockInterval);
     };
-  }, []);
-
-  const toggleTheme = () => window.dispatchEvent(new CustomEvent("toggle-theme"));
-  const openSearch = () => window.dispatchEvent(new CustomEvent("open-search"));
-  const handleExportPDF = () => window.print();
+  }, [selectedDate]);
 
   const isLight = theme === "light";
+  const targetPct = Math.min(100, Math.round((metrics.todaySales / DAILY_TARGET) * 100));
 
-  // Dynamic style objects driven by theme state
   const sectionBg = isLight
     ? "bg-gradient-to-br from-maroon-900 via-maroon-800 to-maroon-700"
-    : "bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 border border-slate-700/60";
+    : "bg-gradient-to-br from-[#0F172A] via-[#1E293B] to-[#243247] border border-[#334155]";
 
-  const dividerColor = isLight ? "border-white/10" : "border-slate-700";
-  const subText = isLight ? "text-white/70" : "text-slate-400";
-  const mutedText = isLight ? "text-white/50" : "text-slate-500";
+  const dividerColor = isLight ? "border-white/10" : "border-[#334155]";
+  const subText = isLight ? "text-white/80" : "text-[#E2E8F0]";
+  const mutedText = isLight ? "text-white/60" : "text-[#94A3B8]";
   const cardBg = isLight
     ? "bg-white/15 border-white/20 backdrop-blur-sm"
-    : "bg-slate-800/80 border-slate-700 backdrop-blur-sm";
-  const circleTrack = isLight ? "text-white/10" : "text-slate-700";
+    : "bg-[#243247]/90 border-[#334155] backdrop-blur-sm";
+  const circleTrack = isLight ? "text-white/15" : "text-[#334155]";
 
   const primaryBtn = isLight
-    ? "bg-white text-maroon-900 shadow-lg hover:bg-slate-50 hover:-translate-y-0.5"
-    : "bg-maroon-700 text-white shadow-lg border border-maroon-600 hover:bg-maroon-600 hover:-translate-y-0.5";
+    ? "bg-white text-maroon-900 shadow-xl hover:bg-slate-50 hover:-translate-y-0.5 active:translate-y-0"
+    : "bg-[#7F1D1D] text-[#F8FAFC] shadow-xl border border-[#4A0E17] hover:bg-[#991B1B] hover:-translate-y-0.5 active:translate-y-0";
 
   const secondaryBtn = isLight
-    ? "bg-white/20 text-white border border-white/30 hover:bg-white/35"
-    : "bg-slate-700/80 text-slate-200 border border-slate-600 hover:bg-slate-600";
-
-  const utilBtn = isLight
-    ? "bg-white/20 text-white hover:bg-white/35"
-    : "bg-slate-700/80 text-slate-300 hover:bg-slate-700";
-
-  const searchWrapper = isLight
-    ? "bg-white/20 border-white/30 text-white/60 hover:bg-white/30"
-    : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700";
-
-  const searchIconColor = isLight ? "text-white/50" : "text-slate-500";
-  const decoBlobColor = isLight ? "bg-white/5" : "bg-maroon-900/20";
+    ? "bg-white/20 text-white border border-white/30 hover:bg-white/30 hover:-translate-y-0.5 active:translate-y-0"
+    : "bg-[#2B3A52] text-[#F8FAFC] border border-[#334155] hover:bg-[#334155] hover:-translate-y-0.5 active:translate-y-0";
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good Morning" : hour < 17 ? "Good Afternoon" : "Good Evening";
 
   return (
     <section
-      className={`relative rounded-3xl p-6 lg:p-8 shadow-xl transition-all duration-500 ${sectionBg}`}
+      className={`relative rounded-3xl p-6 lg:p-8 shadow-xl transition-all duration-500 overflow-hidden ${sectionBg}`}
     >
-      {/* Blobs clipped to section, content can overflow */}
+      {/* Background ambient lighting */}
       <div className="absolute inset-0 overflow-hidden rounded-3xl pointer-events-none">
-        <div className={`absolute -right-20 -bottom-20 w-80 h-80 rounded-full blur-3xl ${decoBlobColor}`}></div>
-        <div className={`absolute right-40 -top-20 w-60 h-60 rounded-full blur-3xl ${decoBlobColor}`}></div>
+        <div className="absolute -right-20 -bottom-20 w-80 h-80 rounded-full blur-3xl bg-white/5"></div>
+        <div className="absolute right-40 -top-20 w-60 h-60 rounded-full blur-3xl bg-maroon-900/20"></div>
       </div>
-      <div className="relative z-10 flex flex-col xl:flex-row xl:items-center justify-between gap-6">
+
+      <div className="relative z-10 flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-6">
         
-        {/* ── Left: Clock + Health ── */}
-        <div className="flex items-center gap-8 flex-shrink-0">
-          {/* Time & Date */}
-          <div className={`space-y-1 border-r pr-8 ${dividerColor}`}>
-            <h2 className="text-4xl lg:text-5xl font-black tracking-tight text-white">
+        {/* Left: Clock + Greeting */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-6 sm:gap-8">
+          <div className={`space-y-1 sm:border-r sm:pr-8 border-b sm:border-b-0 pb-4 sm:pb-0 ${dividerColor}`}>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-white">
               {time || "—:—"}
             </h2>
-            <p className={`text-xs font-medium uppercase tracking-widest ${mutedText}`}>
+            <p className={`text-[10px] sm:text-xs font-bold uppercase tracking-widest ${mutedText}`}>
               {dateStr}
             </p>
-            <div className={`mt-4 pt-4 border-t ${isLight ? "border-white/5" : "border-slate-700/50"}`}>
-              <p className={`text-sm font-medium ${subText}`}>{greeting},</p>
-              <p className="text-xl font-black text-white">{userName}!</p>
+            <div className={`mt-3 sm:mt-4 pt-3 sm:pt-4 border-t ${isLight ? "border-white/10" : "border-slate-700/50"}`}>
+              <p className={`text-xs sm:text-sm font-semibold ${subText}`}>{greeting},</p>
+              <p className="text-lg sm:text-xl font-black text-white">{userName}!</p>
             </div>
           </div>
 
-          {/* Business Health Ring — hover shows breakdown */}
-          <div className="relative group">
-            <div className={`flex items-center gap-4 p-4 lg:p-6 rounded-2xl border cursor-pointer transition-all duration-200 group-hover:scale-105 ${cardBg}`}>
-              <div className="relative w-20 h-20">
-                <svg className="w-full h-full transform -rotate-90">
-                  <circle cx="40" cy="40" r="36" stroke="currentColor" strokeWidth="8" fill="transparent" className={circleTrack} />
-                  <circle cx="40" cy="40" r="36" stroke="currentColor" strokeWidth="8" fill="transparent"
-                    strokeDasharray="226" strokeDashoffset={226 - (226 * healthScore) / 100}
-                    className={`${healthScore > 0 ? "text-emerald-400" : "text-slate-500"} transition-all duration-1000`}
-                  />
-                </svg>
-                <div className="absolute inset-0 flex items-center justify-center font-black text-xl text-white">
-                  {healthScore}%
-                </div>
-              </div>
-              <div>
-                <p className={`text-xs font-medium uppercase ${mutedText}`}>Business Health</p>
-                <h3 className={`text-xl font-black ${healthScore > 75 ? "text-emerald-400" : healthScore > 0 ? "text-amber-400" : "text-slate-400"}`}>
-                  {healthScore > 75 ? "Excellent" : healthScore > 0 ? "Moderate" : "Neutral (0 Data)"}
-                </h3>
+          {/* Daily Sales Target Ring */}
+          <div className={`flex items-center gap-4 p-4 lg:p-5 rounded-2xl border ${cardBg}`}>
+            <div className="relative w-16 h-16 sm:w-20 sm:h-20 shrink-0">
+              <svg className="w-full h-full transform -rotate-90">
+                <circle cx="40" cy="40" r="34" stroke="currentColor" strokeWidth="8" fill="transparent" className={circleTrack} />
+                <circle cx="40" cy="40" r="34" stroke="currentColor" strokeWidth="8" fill="transparent"
+                  strokeDasharray="213.6" strokeDashoffset={213.6 - (213.6 * targetPct) / 100}
+                  strokeLinecap="round"
+                  className={`${targetPct >= 80 ? "text-emerald-400" : targetPct >= 40 ? "text-amber-400" : "text-rose-400"} transition-all duration-1000`}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center font-black text-white">
+                <span className="text-base sm:text-lg leading-none">{targetPct}%</span>
               </div>
             </div>
-
-            {/* Hover Tooltip — Health Score Breakdown */}
-            <div className="absolute left-0 top-full mt-3 z-50 w-[520px] opacity-0 pointer-events-none -translate-y-2 group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-y-0 transition-all duration-300 ease-out">
-              <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-                {/* Header */}
-                <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800">
-                  <span className="text-sm font-black text-slate-800 dark:text-white">Health Score Breakdown</span>
-                  <span className="text-sm font-black text-emerald-500">89/100</span>
-                </div>
-                {/* Metrics Table */}
-                <div className="p-4">
-                  <div className="grid grid-cols-4 gap-2 mb-2 px-1">
-                    <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">Metric</span>
-                    <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider text-center">Value</span>
-                    <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider text-center">Target</span>
-                    <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider text-right">Score</span>
-                  </div>
-                  {[
-                    { name: "Current Ratio", weight: "15%", value: "0.94", target: ">= 1.50", score: 63, color: "bg-amber-400" },
-                    { name: "Quick Ratio", weight: "10%", value: "1.00", target: ">= 1.00", score: 100, color: "bg-emerald-500" },
-                    { name: "Debt to Equity", weight: "15%", value: "0.00", target: "< 1.50", score: 100, color: "bg-emerald-500" },
-                    { name: "Gross Profit Margin", weight: "15%", value: "0.0%", target: "50%", score: 0, color: "bg-red-400" },
-                    { name: "Net Profit Margin", weight: "15%", value: "0.0%", target: "20%", score: 0, color: "bg-red-400" },
-                    { name: "Inventory Turnover", weight: "10%", value: "0.0x", target: "6-12x", score: 0, color: "bg-red-400" },
-                    { name: "Days Sales Outstanding", weight: "10%", value: "0 days", target: "< 45 days", score: 100, color: "bg-emerald-500" },
-                    { name: "Order Fulfillment", weight: "5%", value: "0.0%", target: "100%", score: 0, color: "bg-red-400" },
-                    { name: "Customer Satisfaction", weight: "5%", value: "4.0/5", target: "5/5", score: 80, color: "bg-emerald-400" },
-                  ].map((metric) => (
-                    <div key={metric.name} className="grid grid-cols-4 gap-2 items-center py-1.5 px-1 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                      <div>
-                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block leading-tight">{metric.name}</span>
-                        <span className="text-[9px] font-medium text-slate-400 dark:text-slate-500">({metric.weight})</span>
-                      </div>
-                      <span className="text-xs font-bold text-slate-600 dark:text-slate-300 text-center">{metric.value}</span>
-                      <span className="text-xs font-medium text-slate-400 dark:text-slate-500 text-center">{metric.target}</span>
-                      <div className="flex items-center gap-2 justify-end">
-                        <div className="w-12 h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
-                          <div className={`h-full rounded-full ${metric.color}`} style={{ width: `${metric.score}%` }}></div>
-                        </div>
-                        <span className={`text-xs font-black w-6 text-right ${metric.score >= 80 ? "text-emerald-500" : metric.score >= 50 ? "text-amber-500" : "text-red-400"}`}>
-                          {metric.score}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-800">
-                  <p className="text-[10px] text-slate-400 dark:text-slate-500 font-medium">Weighted average of all metrics. Score is normalised based on available data.</p>
-                </div>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <TrendingUp size={14} className="text-amber-400" />
+                <p className={`text-[11px] font-bold uppercase tracking-wider ${subText}`}>Daily Sales Target</p>
               </div>
-            </div>
-          </div>
-
-        </div>{/* end left panel */}
-
-        {/* ── Right: Buttons + Search ── */}
-        <div className="space-y-3 flex-shrink-0 min-w-0 max-w-full xl:max-w-[480px]">
-          {/* Action buttons — 2 per row so Export never gets clipped */}
-          <div className="grid grid-cols-2 gap-2">
-            <Link
-              href="/sales/sale-invoice"
-              className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm transition-all active:translate-y-0 ${primaryBtn}`}
-            >
-              <Plus size={16} />
-              New Sale
-            </Link>
-            <Link
-              href="/purchases/purchase-invoice"
-              className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm transition-all ${secondaryBtn}`}
-            >
-              <ShoppingCart size={16} />
-              Purchase
-            </Link>
-            <Link
-              href="/reports/financial/trial-balance"
-              className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm transition-all ${secondaryBtn}`}
-            >
-              <BarChart3 size={16} />
-              Reports
-            </Link>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={handleExportPDF}
-                className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm transition-all ${secondaryBtn}`}
-                title="Print current view"
-              >
-                <Download size={16} />
-                Export
-              </button>
-              <button
-                onClick={() => {
-                  document.body.classList.add("printing-snapshot");
-                  window.print();
-                  setTimeout(() => document.body.classList.remove("printing-snapshot"), 500);
-                }}
-                className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm transition-all ${primaryBtn} border-2 border-white/20`}
-                title="Download full website visual snapshot"
-              >
-                <FileText size={16} />
-                PDF
-              </button>
-            </div>
-          </div>
-
-          {/* Search + utility icons */}
-          <div className="flex items-center gap-3 no-print">
-            <div onClick={openSearch} className="flex-1 relative cursor-pointer min-w-[240px]">
-              <Search className={`absolute left-4 top-1/2 -translate-y-1/2 ${searchIconColor}`} size={18} />
-              <div className={`w-full border rounded-xl py-3 pl-12 pr-4 text-sm font-medium transition-all ${searchWrapper}`}>
-                Search anything... (⌘K)
-              </div>
-            </div>
-            <button
-              onClick={toggleTheme}
-              title={isLight ? "Switch to Dark" : "Switch to Light"}
-              className={`p-3 rounded-xl transition-all ${utilBtn}`}
-            >
-              {isLight ? <Moon size={20} /> : <Sun size={20} />}
-            </button>
-            <div className={`rounded-xl transition-all ${utilBtn} p-1 flex items-center justify-center`}>
-              <ReorderNotificationBell />
+              <h3 className="text-base sm:text-lg font-black text-white mt-0.5">
+                Rs. {metrics.todaySales.toLocaleString()} <span className="text-xs font-normal text-white/70">/ 5 Lakh</span>
+              </h3>
+              <p className={`text-[11px] font-medium ${mutedText}`}>
+                {targetPct >= 100 ? "Target Achieved! 🎯" : `${(DAILY_TARGET - metrics.todaySales) > 0 ? "Rs. " + (DAILY_TARGET - metrics.todaySales).toLocaleString() + " remaining" : "Target reached"}`}
+              </p>
             </div>
           </div>
         </div>
-      </div>
 
+        {/* Center: Live Today Retail Indicators */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 flex-1 2xl:max-w-2xl">
+          {/* Today's Sales */}
+          <div className={`p-3.5 rounded-2xl border flex flex-col justify-between ${cardBg}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-[11px] font-bold uppercase tracking-wide ${subText}`}>آج کی سیل</span>
+              <DollarSign size={14} className="text-emerald-400" />
+            </div>
+            <div className="mt-2">
+              <span className="text-xs text-white/70">Today Sales</span>
+              <p className="text-base sm:text-lg font-black text-white leading-tight">
+                Rs. {metrics.todaySales.toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          {/* Today's Purchases */}
+          <div className={`p-3.5 rounded-2xl border flex flex-col justify-between ${cardBg}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-[11px] font-bold uppercase tracking-wide ${subText}`}>خریداری</span>
+              <Receipt size={14} className="text-blue-400" />
+            </div>
+            <div className="mt-2">
+              <span className="text-xs text-white/70">Purchases</span>
+              <p className="text-base sm:text-lg font-black text-white leading-tight">
+                Rs. {metrics.todayPurchases.toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          {/* Today's Expenses */}
+          <div className={`p-3.5 rounded-2xl border flex flex-col justify-between ${cardBg}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-[11px] font-bold uppercase tracking-wide ${subText}`}>اخراجات</span>
+              <ArrowDownRight size={14} className="text-amber-400" />
+            </div>
+            <div className="mt-2">
+              <span className="text-xs text-white/70">Expenses</span>
+              <p className="text-base sm:text-lg font-black text-white leading-tight">
+                Rs. {metrics.todayExpenses.toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          {/* Today's Net Profit */}
+          <div className={`p-3.5 rounded-2xl border flex flex-col justify-between ${cardBg}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-[11px] font-bold uppercase tracking-wide ${subText}`}>خالص منافع</span>
+              <TrendingUp size={14} className={metrics.todayNetProfit >= 0 ? "text-emerald-400" : "text-rose-400"} />
+            </div>
+            <div className="mt-2">
+              <span className="text-xs text-white/70">Net Profit</span>
+              <p className={`text-base sm:text-lg font-black leading-tight ${metrics.todayNetProfit >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                Rs. {metrics.todayNetProfit.toLocaleString()}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Only 2 Main Action Buttons (Sales & Purchase) */}
+        <div className="flex sm:flex-row 2xl:flex-col gap-3 shrink-0">
+          <Link
+            href="/sales/sale-invoice"
+            className={`flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-2xl font-black text-sm tracking-wide transition-all ${primaryBtn}`}
+          >
+            <Plus size={18} strokeWidth={3} />
+            <span>New Sale (سیلز)</span>
+          </Link>
+
+          <Link
+            href="/purchases/purchase-invoice"
+            className={`flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-2xl font-black text-sm tracking-wide transition-all ${secondaryBtn}`}
+          >
+            <ShoppingCart size={18} strokeWidth={2.5} />
+            <span>Purchase (خریداری)</span>
+          </Link>
+        </div>
+
+      </div>
     </section>
   );
 }

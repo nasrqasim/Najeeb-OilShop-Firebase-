@@ -1,35 +1,58 @@
-import { initializeApp, getApps, getApp } from "firebase/app";
-import { 
-  getFirestore, 
-  collection as clientCollection, 
-  doc as clientDoc, 
-  getDoc as clientGetDoc, 
-  getDocs as clientGetDocs, 
-  setDoc as clientSetDoc, 
-  updateDoc as clientUpdateDoc, 
-  deleteDoc as clientDeleteDoc, 
-  query as clientQuery, 
-  where as clientWhere, 
-  orderBy as clientOrderBy, 
-  limit as clientLimit, 
-  writeBatch as clientWriteBatch 
+import {
+  collection as clientCollection,
+  doc as clientDoc,
+  getDoc as clientGetDoc,
+  getDocs as clientGetDocs,
+  setDoc as clientSetDoc,
+  updateDoc as clientUpdateDoc,
+  deleteDoc as clientDeleteDoc,
+  query as clientQuery,
+  where as clientWhere,
+  orderBy as clientOrderBy,
+  limit as clientLimit,
+  startAfter as clientStartAfter,
+  writeBatch as clientWriteBatch
 } from "firebase/firestore";
+import { db as sharedClientDb } from "../firebase/client";
 import { adminDb } from "./admin";
-import { queryFallbackDocs, getFallbackDoc, saveFallbackDoc, deleteFallbackDoc } from "./fallbackStore";
+import { queryFallbackDocs, getFallbackDoc, saveFallbackDoc, deleteFallbackDoc, commitFallbackBatch, recordTombstoneLocal, FallbackBatchOp } from "./fallbackStore";
+import { isCloudBridgeConfigured, restGetCollection, restGetDoc, restSetDoc, restDeleteDoc, restCommitBatch } from "./cloudRestBridge";
 
-const firebaseConfig = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "AIzaSyBzWSw27wDhUinMS-bMYfHCDqy60RdmXXs",
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "al-hadeed-traders.firebaseapp.com",
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "al-hadeed-traders",
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || "al-hadeed-traders.firebasestorage.app",
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || "761871449563",
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "1:761871449563:web:d892f5f502754aed463bfe"
-};
-
-const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-export const db = getFirestore(app);
+export const db = sharedClientDb;
 
 const isServer = typeof window === "undefined";
+
+const gFsState = globalThis as unknown as { __alhadidGrpcDisabledUntil?: number };
+
+function tripGrpcCircuitBreaker(): void {
+  gFsState.__alhadidGrpcDisabledUntil = Date.now() + 10 * 60 * 1000;
+}
+
+export function hasActiveAdminDb(): boolean {
+  if (Date.now() < (gFsState.__alhadidGrpcDisabledUntil || 0)) {
+    return false;
+  }
+  return Boolean(
+    isServer &&
+      process.env.ALHADID_OFFLINE_ONLY !== "1" &&
+      adminDb &&
+      typeof (adminDb as any).collection === "function"
+  );
+}
+
+export function hasActiveCloudConnection(): boolean {
+  return hasActiveAdminDb() || (isServer && process.env.ALHADID_OFFLINE_ONLY !== "1" && isCloudBridgeConfigured());
+}
+
+function generateLocalDocId(): string {
+  try {
+    const req = eval("require") as NodeRequire;
+    const cryptoMod = req("crypto") as typeof import("crypto");
+    return cryptoMod.randomBytes(12).toString("hex");
+  } catch {
+    return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 14)}`.slice(0, 24);
+  }
+}
 
 const COLLECTION_MAP: Record<string, string> = {
   "journal_entries": "journalentries",
@@ -112,7 +135,9 @@ export function doc(...args: any[]): any {
       path = args.slice(1).map(a => typeof a === 'string' ? normalizeCollectionName(a) : a).filter(Boolean).join("/");
     }
     if (path.endsWith('/') || !path.includes('/')) {
-      const autoId = adminDb.collection(path || 'tmp').doc().id;
+      const autoId = hasActiveAdminDb()
+        ? adminDb.collection(path || 'tmp').doc().id
+        : generateLocalDocId();
       path = path ? `${path}/${autoId}` : autoId;
     }
     return { __isServer: true, isDoc: true, path, id: path.split('/').pop() };
@@ -153,6 +178,13 @@ export function limit(n: number): any {
   return clientLimit(n);
 }
 
+export function startAfter(...values: any[]): any {
+  if (isServer) {
+    return { type: "startAfter", values };
+  }
+  return clientStartAfter(...values);
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number = 1200): Promise<T> {
   return Promise.race([
     promise,
@@ -162,26 +194,47 @@ function withTimeout<T>(promise: Promise<T>, ms: number = 1200): Promise<T> {
 
 export async function getDocs(target: any): Promise<any> {
   if (isServer) {
-    try {
-      let ref: any = adminDb.collection(target.path);
-      if (target.constraints) {
-        for (const c of target.constraints) {
-          if (c.type === "where") ref = ref.where(c.field, c.op, c.val);
-          if (c.type === "orderBy") ref = ref.orderBy(c.field, c.dir);
-          if (c.type === "limit") ref = ref.limit(c.n);
+    if (hasActiveAdminDb()) {
+      try {
+        let ref: any = adminDb.collection(target.path);
+        if (target.constraints) {
+          for (const c of target.constraints) {
+            if (c.type === "where") ref = ref.where(c.field, c.op, c.val);
+            if (c.type === "orderBy") ref = ref.orderBy(c.field, c.dir);
+            if (c.type === "startAfter") ref = ref.startAfter(...(c.values || []));
+            if (c.type === "limit") ref = ref.limit(c.n);
+          }
         }
+        const snap: any = await withTimeout<any>(ref.get(), 2500);
+        if (snap && snap.docs) {
+          return {
+            forEach: (cb: any) => snap.docs.forEach((doc: any) => cb({ id: doc.id, data: () => doc.data() })),
+            docs: snap.docs.map((doc: any) => ({ id: doc.id, data: () => doc.data() })),
+            empty: snap.empty,
+            size: snap.size
+          };
+        }
+      } catch (err: any) {
+        tripGrpcCircuitBreaker();
+        console.warn(`Firestore getDocs warning for [${target.path}], checking REST/fallback:`, err?.message || err);
       }
-      const snap: any = await withTimeout<any>(ref.get(), 2500);
-      if (snap && snap.docs && snap.docs.length > 0) {
-        return {
-          forEach: (cb: any) => snap.docs.forEach((doc: any) => cb({ id: doc.id, data: () => doc.data() })),
-          docs: snap.docs.map((doc: any) => ({ id: doc.id, data: () => doc.data() })),
-          empty: snap.empty,
-          size: snap.size
-        };
+    }
+
+    if (isCloudBridgeConfigured() && !target.constraints?.length) {
+      try {
+        const colName = target.path.split('/').pop() || target.path;
+        const restList = await restGetCollection(colName);
+        if (restList.length > 0) {
+          return {
+            forEach: (cb: any) => restList.forEach((item: any) => cb({ id: item._id || item.id, data: () => item })),
+            docs: restList.map((item: any) => ({ id: item._id || item.id, data: () => item })),
+            empty: false,
+            size: restList.length,
+          };
+        }
+      } catch (err: any) {
+        console.warn(`Firestore REST getDocs fallback for [${target.path}]:`, err?.message || err);
       }
-    } catch (err: any) {
-      console.warn(`Firestore getDocs warning for [${target.path}], using verified local fallback:`, err?.message || err);
     }
 
     const colName = target.path.split('/').pop() || target.path;
@@ -198,22 +251,41 @@ export async function getDocs(target: any): Promise<any> {
 
 export async function getDoc(target: any): Promise<any> {
   if (isServer) {
-    try {
-      const snap: any = await withTimeout<any>(adminDb.doc(target.path).get(), 2500);
-      if (snap && snap.exists) {
-        return {
-          exists: () => snap.exists,
-          data: () => snap.data(),
-          id: snap.id
-        };
+    if (hasActiveAdminDb()) {
+      try {
+        const snap: any = await withTimeout<any>(adminDb.doc(target.path).get(), 2500);
+        if (snap && snap.exists) {
+          return {
+            exists: () => snap.exists,
+            data: () => snap.data(),
+            id: snap.id
+          };
+        }
+      } catch (err: any) {
+        tripGrpcCircuitBreaker();
+        console.warn(`Firestore getDoc warning for [${target.path}], checking REST/fallback:`, err?.message || err);
       }
-    } catch (err: any) {
-      console.warn(`Firestore getDoc warning for [${target.path}], checking local fallback:`, err?.message || err);
     }
 
     const parts = target.path.split('/');
     const docId = parts.pop();
     const colName = parts.pop();
+
+    if (isCloudBridgeConfigured() && colName && docId) {
+      try {
+        const restDoc = await restGetDoc(colName, docId);
+        if (restDoc) {
+          return {
+            exists: () => true,
+            data: () => restDoc,
+            id: docId,
+          };
+        }
+      } catch (err: any) {
+        console.warn(`Firestore REST getDoc fallback for [${target.path}]:`, err?.message || err);
+      }
+    }
+
     const fallbackItem = getFallbackDoc(colName || '', docId || '');
     return {
       exists: () => !!fallbackItem,
@@ -242,66 +314,212 @@ function sanitizeData(obj: any): any {
 
 export async function setDoc(target: any, data: any, options?: any): Promise<any> {
   if (isServer) {
+    const devId = process.env.ALHADID_DEVICE_ID || "server";
+    const now = new Date().toISOString();
+    const clean = sanitizeData({
+      ...data,
+      originDeviceId: data?.originDeviceId || devId,
+      updatedAt: data?.updatedAt || now,
+    });
     const parts = target.path.split('/');
     const docId = parts.pop();
     const colName = parts.pop();
     if (colName && docId) {
-      saveFallbackDoc(colName, docId, data);
+      saveFallbackDoc(colName, docId, clean);
     }
-    try {
-      return await adminDb.doc(target.path).set(sanitizeData(data), options || {});
-    } catch (err: any) {
-      console.warn(`Firestore setDoc error for [${target.path}] (saved to local store):`, err?.message || err);
+    if (!hasActiveCloudConnection()) {
       return { success: true };
     }
+    if (hasActiveAdminDb()) {
+      try {
+        return await withTimeout(adminDb.doc(target.path).set(clean, options || {}), 3000);
+      } catch (err: any) {
+        tripGrpcCircuitBreaker();
+        console.warn(`Firestore setDoc error for [${target.path}], trying REST fallback:`, err?.message || err);
+      }
+    }
+    if (isCloudBridgeConfigured() && colName && docId) {
+      try {
+        await restSetDoc(colName, docId, clean, Boolean(options?.merge !== false));
+        return { success: true };
+      } catch (err: any) {
+        console.warn(`Firestore REST setDoc failed for [${target.path}] (saved locally):`, err?.message || err);
+      }
+    }
+    return { success: true };
   }
   return clientSetDoc(target, sanitizeData(data), options);
 }
 
 export async function updateDoc(target: any, data: any): Promise<any> {
   if (isServer) {
+    const devId = process.env.ALHADID_DEVICE_ID || "server";
+    const clean = sanitizeData({
+      ...data,
+      originDeviceId: data?.originDeviceId || devId,
+      updatedAt: data?.updatedAt || new Date().toISOString(),
+    });
     const parts = target.path.split('/');
     const docId = parts.pop();
     const colName = parts.pop();
     if (colName && docId) {
-      saveFallbackDoc(colName, docId, data);
+      saveFallbackDoc(colName, docId, clean);
     }
-    try {
-      return await adminDb.doc(target.path).update(sanitizeData(data));
-    } catch (err: any) {
-      console.warn(`Firestore updateDoc error for [${target.path}] (updated in local store):`, err?.message || err);
+    if (!hasActiveCloudConnection()) {
       return { success: true };
     }
+    if (hasActiveAdminDb()) {
+      try {
+        return await withTimeout(adminDb.doc(target.path).update(clean), 3000);
+      } catch (err: any) {
+        tripGrpcCircuitBreaker();
+        console.warn(`Firestore updateDoc error for [${target.path}], trying REST fallback:`, err?.message || err);
+      }
+    }
+    if (isCloudBridgeConfigured() && colName && docId) {
+      try {
+        await restSetDoc(colName, docId, clean, true);
+        return { success: true };
+      } catch (err: any) {
+        console.warn(`Firestore REST updateDoc failed for [${target.path}] (updated locally):`, err?.message || err);
+      }
+    }
+    return { success: true };
   }
   return clientUpdateDoc(target, sanitizeData(data));
 }
 
 export async function deleteDoc(target: any): Promise<any> {
   if (isServer) {
+    const devId = process.env.ALHADID_DEVICE_ID || "server";
     const parts = target.path.split('/');
     const docId = parts.pop();
     const colName = parts.pop();
+    let tombstone: any = null;
     if (colName && docId) {
-      deleteFallbackDoc(colName, docId);
+      deleteFallbackDoc(colName, docId, devId);
+      tombstone = recordTombstoneLocal(colName, docId, devId);
     }
-    try {
-      return await adminDb.doc(target.path).delete();
-    } catch (err: any) {
-      console.warn(`Firestore deleteDoc error for [${target.path}] (deleted from local store):`, err?.message || err);
+    if (!hasActiveCloudConnection()) {
       return { success: true };
     }
+    if (hasActiveAdminDb()) {
+      try {
+        const res = await withTimeout(adminDb.doc(target.path).delete(), 3000);
+        if (tombstone) {
+          await adminDb.collection("sync_tombstones").doc(tombstone.id).set(tombstone).catch(() => {});
+        }
+        return res;
+      } catch (err: any) {
+        tripGrpcCircuitBreaker();
+        console.warn(`Firestore deleteDoc error for [${target.path}], trying REST fallback:`, err?.message || err);
+      }
+    }
+    if (isCloudBridgeConfigured() && colName && docId) {
+      try {
+        await restDeleteDoc(colName, docId);
+        if (tombstone) {
+          await restSetDoc("sync_tombstones", tombstone.id, tombstone, false).catch(() => {});
+        }
+        return { success: true };
+      } catch (err: any) {
+        console.warn(`Firestore REST deleteDoc failed for [${target.path}] (deleted locally):`, err?.message || err);
+      }
+    }
+    return { success: true };
   }
   return clientDeleteDoc(target);
 }
 
 export function writeBatch(): any {
   if (isServer) {
-    const batch = adminDb.batch();
+    const localOps: FallbackBatchOp[] = [];
+    const devId = process.env.ALHADID_DEVICE_ID || "server";
+    const parsePath = (docRef: any) => {
+      const parts = String(docRef?.path || "").split("/");
+      const docId = parts.pop() || "";
+      const colName = parts.pop() || "";
+      return { colName, docId };
+    };
+
+    if (!hasActiveCloudConnection()) {
+      return {
+        set: (docRef: any, data: any) => {
+          const { colName, docId } = parsePath(docRef);
+          if (colName && docId) localOps.push({ type: "set", colName, docId, data: sanitizeData(data) });
+        },
+        update: (docRef: any, data: any) => {
+          const { colName, docId } = parsePath(docRef);
+          if (colName && docId) localOps.push({ type: "update", colName, docId, data: sanitizeData(data) });
+        },
+        delete: (docRef: any) => {
+          const { colName, docId } = parsePath(docRef);
+          if (colName && docId) localOps.push({ type: "delete", colName, docId });
+        },
+        commit: async () => {
+          commitFallbackBatch(localOps);
+          return true;
+        },
+      };
+    }
+
+    const batch = hasActiveAdminDb() ? adminDb.batch() : null;
+    const restOps: Array<{ type: "set" | "update" | "delete"; colName: string; docId: string; data?: any }> = [];
     return {
-      set: (docRef: any, data: any, options?: any) => batch.set(adminDb.doc(docRef.path), sanitizeData(data), options || {}),
-      update: (docRef: any, data: any) => batch.update(adminDb.doc(docRef.path), sanitizeData(data)),
-      delete: (docRef: any) => batch.delete(adminDb.doc(docRef.path)),
-      commit: () => batch.commit()
+      set: (docRef: any, data: any, options?: any) => {
+        const clean = sanitizeData({ ...data, originDeviceId: data?.originDeviceId || devId, updatedAt: data?.updatedAt || new Date().toISOString() });
+        const { colName, docId } = parsePath(docRef);
+        if (colName && docId) {
+          localOps.push({ type: "set", colName, docId, data: clean });
+          restOps.push({ type: "set", colName, docId, data: clean });
+        }
+        return batch ? batch.set(adminDb.doc(docRef.path), clean, options || {}) : undefined;
+      },
+      update: (docRef: any, data: any) => {
+        const clean = sanitizeData({ ...data, originDeviceId: data?.originDeviceId || devId, updatedAt: data?.updatedAt || new Date().toISOString() });
+        const { colName, docId } = parsePath(docRef);
+        if (colName && docId) {
+          localOps.push({ type: "update", colName, docId, data: clean });
+          restOps.push({ type: "update", colName, docId, data: clean });
+        }
+        return batch ? batch.update(adminDb.doc(docRef.path), clean) : undefined;
+      },
+      delete: (docRef: any) => {
+        const { colName, docId } = parsePath(docRef);
+        if (colName && docId) {
+          localOps.push({ type: "delete", colName, docId });
+          restOps.push({ type: "delete", colName, docId });
+          const now = new Date().toISOString();
+          const tombId = `${colName.toLowerCase()}__${docId}`;
+          restOps.push({
+            type: "set",
+            colName: "sync_tombstones",
+            docId: tombId,
+            data: { collection: colName.toLowerCase(), docId, deletedAt: now, updatedAt: now, deletedByDevice: devId },
+          });
+        }
+        return batch ? batch.delete(adminDb.doc(docRef.path)) : undefined;
+      },
+      commit: async () => {
+        commitFallbackBatch(localOps);
+        if (batch) {
+          try {
+            return await withTimeout(batch.commit(), 3500);
+          } catch (err: any) {
+            tripGrpcCircuitBreaker();
+            console.warn("Firestore writeBatch warning, trying REST fallback:", err?.message || err);
+          }
+        }
+        if (isCloudBridgeConfigured()) {
+          try {
+            await restCommitBatch(restOps);
+            return true;
+          } catch (err: any) {
+            console.warn("Firestore REST writeBatch warning (committed locally):", err?.message || err);
+          }
+        }
+        return true;
+      }
     };
   }
   return clientWriteBatch(db);

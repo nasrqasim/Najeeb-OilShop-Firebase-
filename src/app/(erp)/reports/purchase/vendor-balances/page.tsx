@@ -34,8 +34,11 @@ export default function VendorBalancesReportPage() {
 
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [selectedVendorFilter, setSelectedVendorFilter] = useState<string>("All");
+  const [selectedCity, setSelectedCity] = useState<string>("All");
+  const [minBalance, setMinBalance] = useState<string>("");
   const [categories, setCategories] = useState<string[]>([]);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [hoveredVendor, setHoveredVendor] = useState<any | null>(null);
 
   const fetchCategories = async () => {
     try {
@@ -127,104 +130,32 @@ export default function VendorBalancesReportPage() {
     endRange.setHours(23, 59, 59, 999);
 
     const result = rawParties.map((p: any) => {
-      const partyId = p._id;
-      const initialOpening = Number(p.openingBalance) || 0;
+      const partyId = p._id || p.id;
+      const calc = calculateVendorBalance(p, invoices, cashPayments, bankPayments, cashReceipts, bankReceipts);
 
-      // Filter transactions for this vendor
-      const pInvoices = invoices.filter((inv: any) => inv.partyId?._id === partyId || inv.partyId === partyId);
-      const pCashReceipts = cashReceipts.filter((r: any) => r.partyId?._id === partyId || r.partyId === partyId);
-      const pBankReceipts = bankReceipts.filter((r: any) => r.partyId?._id === partyId || r.partyId === partyId || r.party === partyId);
-      const pCashPayments = cashPayments.filter((py: any) => py.partyId?._id === partyId || py.partyId === partyId || py.vendor === partyId);
-      const pBankPayments = bankPayments.filter((py: any) => py.vendor === partyId);
-
-      // Collect all transactions into a single list
-      const txs: any[] = [];
-
-      pInvoices.forEach((s: any) => {
-        const isReturn = s.type === "purchase_return" || s.type === "non_tax_purchase_return";
-        if (["purchase", "non_tax_purchase", "import_purchase", "purchase_return", "non_tax_purchase_return"].includes(s.type)) {
-          const totalAmt = Number(s.totalAmount) || 0;
-          let paidAtCreation = 0;
-          if (!isReturn) {
-            const invNo = s.invoiceNo || "";
-            const linkedCashAmt = invNo ? pCashPayments
-              .filter((py: any) => py.reference === invNo || (py.narration && py.narration.toLowerCase().includes(invNo.toLowerCase())))
-              .reduce((sum: number, py: any) => sum + (Number(py.amount) || 0), 0) : 0;
-            const linkedBankAmt = invNo ? pBankPayments
-              .filter((py: any) => py.instrumentNo === invNo || (py.instrumentNo && py.instrumentNo.toLowerCase().includes(invNo.toLowerCase())))
-              .reduce((sum: number, py: any) => sum + (Number(py.amount) || 0), 0) : 0;
-
-            const rawPaid = (Number(s.amountReceived) > 0 ? Number(s.amountReceived) : 0) ||
-                            (Number(s.amountPaid) > 0 ? Number(s.amountPaid) : 0) ||
-                            ((s.paymentMethod === "Cash" || s.paymentMethod === "Bank" || s.status === "paid" || s.balance === 0) ? totalAmt : 0);
-
-            paidAtCreation = Math.max(0, rawPaid - (linkedCashAmt + linkedBankAmt));
-          }
-          txs.push({
-            date: new Date(s.date || s.createdAt),
-            debit: isReturn ? totalAmt : paidAtCreation,
-            credit: isReturn ? 0 : totalAmt
-          });
-        }
-      });
-
-      pCashPayments.forEach((py: any) => {
-        txs.push({
-          date: new Date(py.date || py.createdAt),
-          debit: py.amount || 0,
-          credit: 0
-        });
-      });
-
-      pBankPayments.forEach((py: any) => {
-        txs.push({
-          date: new Date(py.date || py.createdAt),
-          debit: py.amount || 0,
-          credit: 0
-        });
-      });
-
-      pCashReceipts.forEach((r: any) => {
-        txs.push({
-          date: new Date(r.date || r.createdAt),
-          debit: 0,
-          credit: r.amount || 0
-        });
-      });
-
-      pBankReceipts.forEach((r: any) => {
-        txs.push({
-          date: new Date(r.date || r.createdAt),
-          debit: 0,
-          credit: r.amount || 0
-        });
-      });
-
-      // Calculate Opening Balance (before startRange)
-      let opening = initialOpening;
-      txs.forEach((t) => {
-        if (t.date.getTime() < startRange.getTime()) {
-          opening += t.credit - t.debit;
-        }
-      });
-
-      // Calculate Debit and Credit during the selected date range
+      let opening = Number(p.openingBalance) || 0;
       let debit = 0;
       let credit = 0;
-      txs.forEach((t) => {
-        if (t.date.getTime() >= startRange.getTime() && t.date.getTime() <= endRange.getTime()) {
+
+      calc.txs.forEach((t) => {
+        const tMs = t.date.getTime();
+        if (tMs < startRange.getTime()) {
+          opening += t.credit - t.debit;
+        } else if (tMs >= startRange.getTime() && tMs <= endRange.getTime()) {
           debit += t.debit;
           credit += t.credit;
         }
       });
 
-      // Closing Balance
       const closing = opening + credit - debit;
 
       return {
         id: partyId,
         vendor: p.name || p.companyName || "Unknown Vendor",
-        type: p.vendorType || "Supplier",
+        code: p.code || "-",
+        phone: p.phone || p.mobile || "-",
+        address: p.address || p.city || "-",
+        type: p.vendorType || p.category || "Supplier",
         city: p.city || "-",
         opening,
         debit,
@@ -254,15 +185,25 @@ export default function VendorBalancesReportPage() {
       result = result.filter((r) => r.id === selectedVendorFilter || r.rawParty?._id === selectedVendorFilter);
     }
 
+    if (selectedCity !== "All") {
+      result = result.filter((r) => String(r.city || "").toLowerCase().trim() === selectedCity.toLowerCase().trim());
+    }
+
+    if (minBalance !== "" && !isNaN(Number(minBalance))) {
+      const minVal = Number(minBalance);
+      result = result.filter((r) => r.closing >= minVal);
+    }
+
     if (q) {
       result = result.filter((r) =>
         String(r.vendor || "").toLowerCase().includes(q) ||
         String(r.city || "").toLowerCase().includes(q) ||
-        String(r.type || "").toLowerCase().includes(q)
+        String(r.type || "").toLowerCase().includes(q) ||
+        String(r.code || "").toLowerCase().includes(q)
       );
     }
     setFilteredData(result);
-  }, [searchQuery, selectedCategory, selectedVendorFilter, data]);
+  }, [searchQuery, selectedCategory, selectedVendorFilter, selectedCity, minBalance, data]);
 
   const totalDebit = filteredData.reduce((s, r) => s + r.debit, 0);
   const totalCredit = filteredData.reduce((s, r) => s + r.credit, 0);
@@ -319,15 +260,29 @@ export default function VendorBalancesReportPage() {
         </div>
         <div className="space-y-1 lg:col-span-2">
           <label className="text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">City</label>
-          <select className="w-full px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20">
-            <option>All Cities</option>
+          <select
+            value={selectedCity}
+            onChange={(e) => setSelectedCity(e.target.value)}
+            className="w-full px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20"
+          >
+            <option value="All">All Cities</option>
+            {Array.from(new Set(data.map((r) => r.city).filter((c) => c && c !== "-"))).map((city) => (
+              <option key={city} value={city}>{city}</option>
+            ))}
           </select>
         </div>
         <div className="space-y-1 lg:col-span-1">
           <label className="text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Min Balance</label>
-          <input type="number" placeholder="0" className="w-full px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20" />
+          <input
+            type="number"
+            placeholder="0"
+            value={minBalance}
+            onChange={(e) => setMinBalance(e.target.value)}
+            className="w-full px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-maroon-800/20"
+          />
         </div>
         <div className="space-y-1 lg:col-span-3 flex flex-col justify-end">
+          <label className="text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">🚚 Search Vendor</label>
           <div className="relative w-full">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={14} />
             <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search vendor name..." className="w-full pl-9 pr-4 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-maroon-800/10 font-medium transition-all" />
@@ -423,7 +378,12 @@ export default function VendorBalancesReportPage() {
                 {filteredData.map((row, i) => {
                   const bal = formatBalance(row.closing);
                   return (
-                    <tr key={row.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                    <tr
+                      key={row.id}
+                      onMouseEnter={() => setHoveredVendor(row)}
+                      onMouseLeave={() => setHoveredVendor(null)}
+                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                    >
                       <td className="px-4 py-3 text-[11px] font-medium text-slate-400 dark:text-slate-500">{i + 1}</td>
                       <td 
                         onClick={() => setSelectedVendor(row.rawParty)}
@@ -476,6 +436,41 @@ export default function VendorBalancesReportPage() {
           fetchCategories();
         }}
       />
+
+      {/* Vendor Black-Strip Hover Preview Bar */}
+      {hoveredVendor && (
+        <div className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] w-[95%] max-w-4xl bg-black/95 text-white border border-slate-700 rounded-2xl px-5 py-3 shadow-2xl pointer-events-none flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-[180px]">
+            <p className="text-[10px] font-black uppercase tracking-widest text-amber-400">
+              Vendor Preview • {hoveredVendor.code || "No Code"} • {hoveredVendor.type}
+            </p>
+            <p className="text-sm font-black text-white uppercase">{hoveredVendor.vendor}</p>
+            <p className="text-[11px] text-slate-300 font-semibold">
+              📱 {hoveredVendor.phone || "-"} &nbsp;|&nbsp; 📍 {hoveredVendor.address || hoveredVendor.city || "-"}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-5 text-xs">
+            <div className="text-right">
+              <span className="block text-[9px] font-black uppercase text-slate-400">Opening</span>
+              <span className="font-black text-slate-100">Rs. {Math.round(hoveredVendor.opening || 0).toLocaleString()}</span>
+            </div>
+            <div className="text-right">
+              <span className="block text-[9px] font-black uppercase text-rose-400">Payments (Dr)</span>
+              <span className="font-black text-rose-300">-Rs. {Math.round(Math.abs(hoveredVendor.debit || 0)).toLocaleString()}</span>
+            </div>
+            <div className="text-right">
+              <span className="block text-[9px] font-black uppercase text-emerald-400">Purchases (Cr)</span>
+              <span className="font-black text-emerald-300">+Rs. {Math.round(Math.abs(hoveredVendor.credit || 0)).toLocaleString()}</span>
+            </div>
+            <div className="text-right pl-4 border-l border-slate-700">
+              <span className="block text-[9px] font-black uppercase text-sky-400">Closing Balance</span>
+              <span className={`text-sm font-black ${hoveredVendor.closing >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                Rs. {Math.round(Math.abs(hoveredVendor.closing || 0)).toLocaleString()} {hoveredVendor.closing >= 0 ? "(Credit)" : "(Debit)"}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </ERPReportLayout>
   );
 }

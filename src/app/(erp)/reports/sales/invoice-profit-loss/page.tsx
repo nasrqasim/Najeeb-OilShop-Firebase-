@@ -4,6 +4,7 @@ import { getStartOfMonthStr, getCurrentDateStr, getDefaultDateRange } from "@/li
 import ERPReportLayout from "@/components/erp/reports/ERPReportLayout";
 import { Download, Printer, Play, TrendingUp, TrendingDown, DollarSign, Percent, FileText, RotateCcw, RefreshCw, FileSpreadsheet } from "lucide-react";
 import { exportToExcel, printPage } from "@/lib/excel";
+import { computeCanonicalFIFOPnL } from "@/lib/fifoProfitEngine";
 import { useState, useEffect, useMemo } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, ComposedChart, Line } from 'recharts';
 
@@ -18,38 +19,43 @@ export default function InvoiceProfitLossReportPage() {
   const [selectedItem, setSelectedItem] = useState("All");
 
   const [rawSales, setRawSales] = useState<any[]>([]);
+  const [rawPurchases, setRawPurchases] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [itemsList, setItemsList] = useState<any[]>([]);
   const [categoriesList, setCategoriesList] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
-  useEffect(() => {
-    async function fetchData() {
-      setIsLoading(true);
-      try {
-        const [salesRes, partiesRes, itemsRes, catsRes] = await Promise.all([
-          fetch('/api/sales'),
-          fetch('/api/parties?type=Customer'),
-          fetch('/api/items'),
-          fetch('/api/categories')
-        ]);
-        const [salesJson, partiesJson, itemsJson, catsJson] = await Promise.all([
-          salesRes.json(),
-          partiesRes.json(),
-          itemsRes.json(),
-          catsRes.json()
-        ]);
+    const fetchData = async () => {
+    setIsLoading(true);
+    try {
+      const [salesRes, partiesRes, itemsRes, catsRes, purchRes] = await Promise.all([
+        fetch('/api/sales'),
+        fetch('/api/parties?type=Customer'),
+        fetch('/api/items'),
+        fetch('/api/categories'),
+        fetch('/api/purchases')
+      ]);
+      const [salesJson, partiesJson, itemsJson, catsJson, purchJson] = await Promise.all([
+        salesRes.json(),
+        partiesRes.json(),
+        itemsRes.json(),
+        catsRes.json(),
+        purchRes.json()
+      ]);
 
-        if (salesJson.ok && salesJson.data) setRawSales(salesJson.data);
-        if (partiesJson.ok && partiesJson.data) setCustomers(partiesJson.data);
-        if (itemsJson.ok && itemsJson.data) setItemsList(itemsJson.data);
-        if (catsJson.ok && catsJson.data) setCategoriesList(catsJson.data);
-      } catch (error) {
-        console.error("Error fetching invoice P&L data:", error);
-      } finally {
-        setIsLoading(false);
-      }
+      if (salesJson.ok && salesJson.data) setRawSales(salesJson.data);
+      if (partiesJson.ok && partiesJson.data) setCustomers(partiesJson.data);
+      if (itemsJson.ok && itemsJson.data) setItemsList(itemsJson.data);
+      if (catsJson.ok && catsJson.data) setCategoriesList(catsJson.data);
+      if (purchJson.ok && purchJson.data) setRawPurchases(purchJson.data);
+    } catch (error) {
+      console.error("Error fetching invoice P&L data:", error);
+    } finally {
+      setIsLoading(false);
     }
+  };
+
+  useEffect(() => {
     fetchData();
   }, []);
 
@@ -98,94 +104,24 @@ export default function InvoiceProfitLossReportPage() {
     });
   }, [itemsList, selectedCategory, matchingCategoryIds]);
 
-  // Filtered Invoices P&L calculation
-  const data: any[] = useMemo(() => {
-    const fromTime = fromDate ? new Date(fromDate).setHours(0, 0, 0, 0) : 0;
-    const toTime = toDate ? new Date(toDate).setHours(23, 59, 59, 999) : Infinity;
+  // Canonical Invoice-wise Profit & Loss calculation with strict FIFO costing
+  const calculationResult = useMemo(() => {
+    return computeCanonicalFIFOPnL(rawSales, rawPurchases, itemsList, customers, {
+      fromDate,
+      toDate,
+      selectedCustomer,
+      selectedCustomerCategory,
+      selectedItem,
+      selectedCategory,
+      matchingCategoryIds
+    });
+  }, [rawSales, rawPurchases, itemsList, customers, fromDate, toDate, selectedCustomer, selectedCustomerCategory, selectedItem, selectedCategory, matchingCategoryIds]);
 
-    const list: any[] = [];
-    rawSales
-      .filter((s: any) => s.type !== 'quotation' && s.type !== 'sale_order' && s.status !== 'cancelled' && s.status !== 'Cancelled')
-      .forEach((s: any) => {
-        // Date filter
-        const invDate = new Date(s.date || s.createdAt || 0).getTime();
-        if (invDate < fromTime || invDate > toTime) return;
-
-        // Customer filter
-        const partyId = String(s.partyId?._id || s.partyId || s.customer || "");
-        if (selectedCustomer !== "All" && partyId !== selectedCustomer) return;
-
-        // Customer Category filter
-        const custObj = customerMap.get(partyId) || s.partyId;
-        const custCat = custObj?.category || custObj?.customerCategory || custObj?.group || "";
-        if (selectedCustomerCategory !== "All" && String(custCat).toLowerCase() !== String(selectedCustomerCategory).toLowerCase()) return;
-
-        const isReturn = (s.type === 'sale_return' || s.type === 'non_tax_sale_return' || s.type === 'pos_return');
-        const factor = isReturn ? -1 : 1;
-
-        // Lines check for Item & Item Category filter
-        let linesToScore = s.lines || [];
-        if (selectedCategory !== "All" || selectedItem !== "All") {
-          linesToScore = linesToScore.filter((line: any) => {
-            const rawItemId = line.itemId?._id || line.itemId || "";
-            const itemIdStr = String(rawItemId);
-            const masterItem = itemMapMaster.get(itemIdStr) || line.itemId;
-            const code = masterItem?.code || line.itemCode || line.code || "";
-            const mainCat = String(masterItem?.mainCategoryId || masterItem?.category || line.mainCategoryId || "");
-            const subCat = String(masterItem?.subCategoryId || line.subCategoryId || "");
-
-            if (selectedItem !== "All" && itemIdStr !== selectedItem && code !== selectedItem) return false;
-            if (matchingCategoryIds && !matchingCategoryIds.has(mainCat) && !matchingCategoryIds.has(subCat)) return false;
-            return true;
-          });
-
-          if (linesToScore.length === 0) return; // No matching items in this invoice
-        }
-
-        let cost = 0;
-        let revenue = 0;
-
-        linesToScore.forEach((line: any) => {
-          const rawItemId = line.itemId?._id || line.itemId || "";
-          const masterItem = itemMapMaster.get(String(rawItemId)) || line.itemId;
-          const pRate = Number(masterItem?.purchaseRate ?? line.purchaseRate ?? line.cost ?? 0);
-          const qty = Number(line.cartons) || Number(line.qty) || 0;
-          const lineRev = Number(line.netAmount) || (Number(line.qty || 0) * Number(line.rate || 0)) || 0;
-
-          cost += pRate * qty;
-          revenue += lineRev;
-        });
-
-        // If no specific item/category filter is active, use the invoice's official total amount for total accuracy
-        if (selectedCategory === "All" && selectedItem === "All") {
-          revenue = Number(s.totalAmount || 0);
-        }
-
-        const returns = isReturn ? revenue : 0;
-        const grossProfit = isReturn ? -cost : (revenue - cost);
-
-        list.push({
-          id: s._id,
-          date: new Date(s.date || s.createdAt).toLocaleDateString(),
-          rawDate: invDate,
-          invoiceNo: s.invoiceNo || s.docNo || "N/A",
-          customer: custObj?.name || custObj?.companyName || s.customerName || "Cash Customer",
-          revenue: isReturn ? 0 : revenue,
-          cost,
-          grossProfit,
-          returns,
-          netProfit: grossProfit,
-          margin: revenue > 0 ? (grossProfit / revenue * 100).toFixed(2) + "%" : "0.00%"
-        });
-      });
-
-    return list.sort((a: any, b: any) => b.rawDate - a.rawDate);
-  }, [rawSales, fromDate, toDate, selectedCustomer, selectedCustomerCategory, selectedItem, selectedCategory, customerMap, itemMapMaster, matchingCategoryIds]);
-
-  const totalRev = data.reduce((s, i) => s + i.revenue, 0);
-  const totalCost = data.reduce((s, i) => s + i.cost, 0);
-  const totalGross = data.reduce((s, i) => s + i.grossProfit, 0);
-  const totalReturns = data.reduce((s, i) => s + i.returns, 0);
+  const data: any[] = calculationResult.invoices;
+  const totalRev = calculationResult.summary.totalRevenue;
+  const totalCost = calculationResult.summary.totalCost;
+  const totalGross = calculationResult.summary.grossProfit;
+  const totalReturns = calculationResult.summary.totalReturns;
   const totalNet = totalGross;
 
   const stats = [
@@ -334,6 +270,7 @@ export default function InvoiceProfitLossReportPage() {
       stats={stats}
       filters={Filters}
       actions={[
+        { label: "Refresh", onClick: fetchData, icon: RefreshCw, variant: "danger" },
         { label: "Print P&L", onClick: printPage, icon: Printer },
         { label: "Export Excel", onClick: () => exportToExcel(data, "InvoiceProfitLoss.xlsx"), icon: FileSpreadsheet },
       ]}

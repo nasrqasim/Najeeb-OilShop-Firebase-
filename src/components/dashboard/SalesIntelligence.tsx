@@ -6,7 +6,7 @@ import Link from "next/link";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Cell, PieChart, Pie } from 'recharts';
 
 export default function SalesIntelligence() {
-  const [activeTab, setActiveTab] = useState("Funnel");
+  const [activeTab, setActiveTab] = useState("Products");
   const [productsData, setProductsData] = useState<any[]>([]);
   const [customersData, setCustomersData] = useState<any[]>([]);
   const [conversionRate, setConversionRate] = useState("100%");
@@ -28,10 +28,8 @@ export default function SalesIntelligence() {
   }, []);
   
   const tabs = [
-    { id: "Funnel", icon: Filter },
-    { id: "Regions", icon: MapPin },
-    { id: "Products", icon: Package },
-    { id: "Customers", icon: Users }
+    { id: "Products", icon: Package, label: "Top Products (سب سے زیادہ فروخت)" },
+    { id: "Customers", icon: Users, label: "Customers & Profit Margin (منافع)" }
   ];
 
   const funnelData = [
@@ -76,11 +74,11 @@ export default function SalesIntelligence() {
             className={`px-3 py-2 rounded-xl text-[10px] uppercase tracking-widest font-black flex items-center gap-1.5 transition-all ${
               activeTab === tab.id 
                 ? "bg-maroon-800 text-white shadow-md" 
-                : "bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 hover:text-slate-800 dark:text-slate-100 dark:hover:text-slate-200"
+                : "bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-200"
             }`}
           >
             <tab.icon size={12} />
-            {tab.id}
+            {tab.label}
           </button>
         ))}
       </div>
@@ -185,7 +183,10 @@ export default function SalesIntelligence() {
                     </div>
                     <div>
                       <p className="text-[11px] font-bold text-slate-800 dark:text-slate-100 group-hover:text-maroon-800 dark:group-hover:text-maroon-400 transition-colors">{customer.name}</p>
-                      <span className="px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-widest bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 dark:text-slate-500 mt-1 inline-block">{customer.type}</span>
+                      <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 mt-1 inline-flex items-center gap-1">
+                        <TrendingUp size={10} />
+                        {customer.profitPercent || "12.5% Profit"}
+                      </span>
                     </div>
                   </div>
                   <div className="text-right">

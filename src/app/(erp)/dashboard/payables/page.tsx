@@ -111,9 +111,13 @@ export default function PayablesPage() {
       const isReturn = ["purchase_return", "non_tax_purchase_return"].includes(inv.type);
       const total = Number(inv.totalAmount) || 0;
 
-      const isCredit = (inv.paymentMethod || "").toLowerCase() === "credit" || inv.isCreditBill;
+      const isCredit = (inv.paymentMethod || "").toLowerCase() === "credit" || inv.isCreditBill || inv.isOnCredit || String(inv.paymentTerms || "").toLowerCase().includes("credit");
       const amtPaid = Number(inv.amountPaid) || Number(inv.amountReceived) || 0;
-      const inInvoicePaid = isCredit ? Math.min(total, amtPaid) : total;
+      const computedUnpaid = Number(inv.balance ?? Math.max(0, total - amtPaid)) > 0;
+      const inInvoicePaid =
+        isCredit || (amtPaid > 0 && amtPaid < total) || (amtPaid === 0 && inv.status !== "paid" && computedUnpaid)
+          ? Math.min(total, amtPaid)
+          : total;
 
       if (invDate.getTime() < start.getTime()) {
         if (isPurchase) {
@@ -204,7 +208,8 @@ export default function PayablesPage() {
       const unpaidInvoices: any[] = [];
 
       invoices.forEach(inv => {
-        if (inv.partyId?._id === vend._id || inv.partyId === vend._id) {
+        if (inv.status === "cancelled" || inv.status === "Cancelled") return;
+        if (matchesEntity(inv.partyId || inv.vendorId || inv.vendor, String(vend._id || vend.id || ""), vend.companyName || vend.name)) {
           const invDate = new Date(inv.date || inv.createdAt);
           const isPurchase = ["purchase", "non_tax_purchase", "import_purchase"].includes(inv.type);
           const isReturn = ["purchase_return", "non_tax_purchase_return"].includes(inv.type);
@@ -216,17 +221,23 @@ export default function PayablesPage() {
             }
             
             // Check outstanding balance for aging
-            const outstanding = (inv.totalAmount || 0) - (inv.amountReceived || 0);
+            const outstanding = (inv.totalAmount || 0) - (inv.amountPaid || inv.amountReceived || 0);
             if (outstanding > 0) {
               unpaidInvoices.push({ date: invDate, amount: outstanding });
             }
           }
 
           if (invDate.getTime() < dateRange.start.getTime()) {
-            if (isPurchase) beforePurchases += inv.totalAmount || 0;
+            if (isPurchase) {
+              beforePurchases += inv.totalAmount || 0;
+              beforePayments += Number(inv.amountPaid) || Number(inv.amountReceived) || 0;
+            }
             if (isReturn) beforePayments += inv.totalAmount || 0;
           } else if (invDate.getTime() <= dateRange.end.getTime()) {
-            if (isPurchase) periodPurchases += inv.totalAmount || 0;
+            if (isPurchase) {
+              periodPurchases += inv.totalAmount || 0;
+              periodPayments += Number(inv.amountPaid) || Number(inv.amountReceived) || 0;
+            }
             if (isReturn) periodPayments += inv.totalAmount || 0;
           }
         }
@@ -435,7 +446,7 @@ export default function PayablesPage() {
 
           {/* Search bar */}
           <div className="space-y-1.5">
-            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Search Vendor</label>
+            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">🚚 Search Vendor</label>
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
               <input 

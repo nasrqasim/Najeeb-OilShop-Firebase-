@@ -1,56 +1,40 @@
-import { db, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, querySnapToData, snapToData } from "./firestore";
+import {
+  getDocuments,
+  getDocumentById,
+  createDocument,
+  updateDocument,
+  deleteDocument,
+  where,
+  limit,
+} from "./genericRepository";
 
 const COLLECTION = "parties";
 
 export async function getAllParties(type?: "Customer" | "Vendor") {
-  const colRef = collection(db, COLLECTION);
+  const all = await getDocuments(COLLECTION);
   if (type) {
-    const q = query(colRef, where("type", "==", type));
-    const snap = await getDocs(q);
-    return querySnapToData(snap);
+    return all.filter((p: any) => p.type === type);
   }
-  const snap = await getDocs(colRef);
-  return querySnapToData(snap);
+  return all;
 }
 
 export async function getPartyById(id: string) {
-  const docRef = doc(db, COLLECTION, id);
-  const snap = await getDoc(docRef);
-  return snapToData(snap);
+  return getDocumentById(COLLECTION, id);
 }
 
 export async function getPartyByCode(code: string) {
-  const colRef = collection(db, COLLECTION);
-  const q = query(colRef, where("code", "==", code));
-  const snap = await getDocs(q);
-  const list = querySnapToData(snap);
+  const list = await getDocuments(COLLECTION, [where("code", "==", code), limit(1)]);
   return list[0] || null;
 }
 
 export async function createParty(data: any) {
-  const id = data._id || data.id || doc(collection(db, COLLECTION)).id;
-  const docRef = doc(db, COLLECTION, String(id));
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.createdAt = payload.createdAt || new Date().toISOString();
-  payload.updatedAt = new Date().toISOString();
-  await setDoc(docRef, payload, { merge: true });
-  return { _id: id, id, ...payload };
+  return createDocument(COLLECTION, data);
 }
 
 export async function updateParty(id: string, data: any) {
-  const docRef = doc(db, COLLECTION, id);
-  const payload = { ...data };
-  delete payload._id;
-  delete payload.id;
-  payload.updatedAt = new Date().toISOString();
-  await updateDoc(docRef, payload);
-  return getPartyById(id);
+  return updateDocument(COLLECTION, id, data);
 }
 
 export async function deleteParty(id: string) {
-  const docRef = doc(db, COLLECTION, id);
-  await deleteDoc(docRef);
-  return { success: true, id };
+  return deleteDocument(COLLECTION, id);
 }
