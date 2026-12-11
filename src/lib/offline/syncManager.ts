@@ -54,7 +54,7 @@ export async function getSyncStats(): Promise<SyncStats> {
     ]);
 
     let outboxCount = 0;
-    if (cfg && (cfg.cloudSyncUrl || cfg.hasCloudBridge)) {
+    if (isOnline) {
       try {
         const res = await fetch("/api/offline/outbox", {
           headers: { "X-Sync-Origin": "background-sync" },
@@ -70,18 +70,19 @@ export async function getSyncStats(): Promise<SyncStats> {
     const totalPending = pendingQueueCount + outboxCount;
     const lastSyncTime = lastSyncMeta?.value || null;
     const rtError = getLastRealtimeError();
-    const effectiveError = lastErrorMessage || rtError || undefined;
+    const hasCloudTransport = Boolean(cfg && (cfg.hasCloudBridge || cfg.cloudSyncUrl));
+    const effectiveError = hasCloudTransport ? (lastErrorMessage || rtError || undefined) : undefined;
 
     let computedStatus: SyncStats["status"] = "ONLINE";
     if (!isOnline) {
       computedStatus = "OFFLINE";
     } else if (isSyncRunning) {
       computedStatus = "SYNCING";
-    } else if (failedCount > 0 || (lastSyncStatus === "FAILED" && Boolean(effectiveError))) {
+    } else if (failedCount > 0 || (hasCloudTransport && lastSyncStatus === "FAILED" && Boolean(effectiveError))) {
       computedStatus = "SYNC_FAILED";
     } else if (totalPending > 0) {
       computedStatus = "PENDING";
-    } else if (Date.now() < syncCompletedUntil) {
+    } else if (hasCloudTransport && Date.now() < syncCompletedUntil) {
       computedStatus = "SYNC_COMPLETED";
     } else {
       computedStatus = "ONLINE";
@@ -348,7 +349,12 @@ export async function syncPendingQueue(): Promise<{ synced: number; failed: numb
       }
     }
 
-    if (failed === 0) {
+    const hasCloudTransport = Boolean(cfg.hasCloudBridge || cfg.cloudSyncUrl);
+    if (!hasCloudTransport) {
+      // Never claim a cloud sync succeeded when running in local-only mode without a Hub/Firebase bridge
+      lastErrorMessage = undefined;
+      lastSyncStatus = null;
+    } else if (failed === 0) {
       lastErrorMessage = undefined;
       if (synced > 0) {
         lastSyncStatus = "SUCCESS";
@@ -391,6 +397,7 @@ export async function downloadCloudUpdates(): Promise<void> {
       notifySyncStateChange();
     } else if (res.ok) {
       lastErrorMessage = undefined;
+      lastSyncStatus = "SUCCESS";
       notifySyncStateChange();
     }
   }

@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import ERPPageHeader from "@/components/erp/ui/ERPPageHeader";
 import { useSync } from "@/components/providers/OfflineSyncProvider";
 import { offlineDB, SyncQueueRecord } from "@/lib/dexie";
-import { invalidateCachedSyncConfig, startRealtimeSyncListeners } from "@/lib/offline/realtimeSync";
+import { invalidateCachedSyncConfig, startRealtimeSyncListeners, stopRealtimeSyncListeners } from "@/lib/offline/realtimeSync";
 import { 
   Wifi, 
   WifiOff, 
@@ -22,7 +22,7 @@ import {
 import { InstallAppButton } from "@/components/pwa/InstallAppButton";
 
 export default function SyncStatusPage() {
-  const { isOnline, isSyncing, pendingCount, syncedCount, failedCount, lastSyncTime, mode, cloudSyncUrl: activeHubUrl, businessId: activeBusinessId, deviceId: activeDeviceId, syncNow, clearSynced, refreshStats } = useSync();
+  const { isOnline, isSyncing, pendingCount, syncedCount, failedCount, status, lastSyncStatus, lastSyncTime, lastError, mode, cloudSyncUrl: activeHubUrl, businessId: activeBusinessId, deviceId: activeDeviceId, syncNow, clearSynced, refreshStats } = useSync();
   const [queueItems, setQueueItems] = useState<SyncQueueRecord[]>([]);
   const [isLoadingQueue, setIsLoadingQueue] = useState(true);
   const [isSyncingManual, setIsSyncingManual] = useState(false);
@@ -32,6 +32,7 @@ export default function SyncStatusPage() {
   const [secretInput, setSecretInput] = useState("");
   const [savingHub, setSavingHub] = useState(false);
   const [hubMessage, setHubMessage] = useState<string | null>(null);
+  const [hubError, setHubError] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/sync/config", { headers: { "X-Sync-Origin": "background-sync" }, cache: "no-store" })
@@ -49,12 +50,102 @@ export default function SyncStatusPage() {
     e.preventDefault();
     setSavingHub(true);
     setHubMessage(null);
+    setHubError(null);
     try {
+      const normalizedUrl = hubUrlInput.trim().replace(/\/+$/, "");
+      const effectiveBusinessId = businessIdInput.trim() || "al-hadeed-traders-main";
+      const enteredSecret = secretInput.trim();
       const payload = {
-        cloudSyncUrl: hubUrlInput.trim().replace(/\/+$/, ""),
-        businessId: businessIdInput.trim() || "al-hadeed-traders-main",
-        ...(secretInput.trim() ? { syncSecretToken: secretInput.trim() } : {}),
+        cloudSyncUrl: normalizedUrl,
+        businessId: effectiveBusinessId,
+        ...(enteredSecret ? { syncSecretToken: enteredSecret } : {}),
       };
+
+      // Handle explicit clearing / local-only save truthfully without claiming connected
+      if (!normalizedUrl) {
+        if (typeof window !== "undefined" && window.alhadidDesktop?.setSyncConfig) {
+          await window.alhadidDesktop.setSyncConfig(payload);
+        }
+        await fetch("/api/sync/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Sync-Origin": "background-sync" },
+          body: JSON.stringify(payload),
+        });
+        stopRealtimeSyncListeners();
+        invalidateCachedSyncConfig();
+        await refreshStats();
+        setHubError("No Cloud Sync Hub URL provided. Saved in local-only mode — multi-PC sync and Firestore upload are inactive until a public Hub URL is connected.");
+        return;
+      }
+
+      if (!/^https?:\/\//i.test(normalizedUrl)) {
+        setHubError("Cloud Sync Hub URL must start with https:// or http:// (for example https://your-hub.vercel.app).");
+        return;
+      }
+
+      // Read existing stored secret if left blank so preflight checks real auth
+      let effectiveSecret = enteredSecret;
+      if (!effectiveSecret && typeof window !== "undefined" && window.alhadidDesktop?.getSyncConfig) {
+        try {
+          const existingCfg = await window.alhadidDesktop.getSyncConfig();
+          effectiveSecret = String(existingCfg?.syncSecretToken || "").trim();
+        } catch {}
+      }
+
+      // Step 1: Verify remote Cloud Sync Hub /api/sync/config reachability & Firestore bridge
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 9000);
+      let remoteCfgRes: Response;
+      try {
+        remoteCfgRes = await fetch(`${normalizedUrl}/api/sync/config`, {
+          cache: "no-store",
+          signal: ac.signal,
+        });
+      } catch (netErr: any) {
+        clearTimeout(timer);
+        setHubError(`Cannot reach Cloud Sync Hub at ${normalizedUrl} (${netErr?.name === "AbortError" ? "request timed out" : netErr?.message || "network error"}). Ensure your Hub is deployed and online.`);
+        return;
+      }
+      clearTimeout(timer);
+
+      if (!remoteCfgRes.ok) {
+        setHubError(`Cloud Sync Hub at ${normalizedUrl} returned HTTP ${remoteCfgRes.status}. Verify the deployed Hub URL is correct.`);
+        return;
+      }
+
+      const remoteCfgJson = await remoteCfgRes.json().catch(() => null);
+      if (!remoteCfgJson?.ok) {
+        setHubError(`Invalid /api/sync/config response from ${normalizedUrl}. Ensure this URL hosts the Al Hadeed Traders Cloud Sync Hub.`);
+        return;
+      }
+      if (!remoteCfgJson.hasCloudBridge) {
+        setHubError(`Hub at ${normalizedUrl} is reachable (mode: ${remoteCfgJson.mode || "local-only"}), but is NOT connected to Cloud Firestore (hasCloudBridge=false). Check Firebase Admin credentials on the Hub server.`);
+        return;
+      }
+
+      // Step 2: Verify Business ID + Shared Sync Token authentication against /api/sync/delta
+      const deltaAuthUrl = `${normalizedUrl}/api/sync/delta?businessId=${encodeURIComponent(effectiveBusinessId)}&collections=parties&limit=1`;
+      const deltaAuthRes = await fetch(deltaAuthUrl, {
+        headers: {
+          "Content-Type": "application/json",
+          "X-Alhadid-Business-Id": effectiveBusinessId,
+          "X-Alhadid-Device-Id": activeDeviceId || "desktop-check",
+          ...(effectiveSecret ? { "X-Alhadid-Sync-Secret": effectiveSecret } : {}),
+        },
+        cache: "no-store",
+      });
+
+      if (deltaAuthRes.status === 403) {
+        const errJson = await deltaAuthRes.json().catch(() => ({}));
+        setHubError(`Hub authentication rejected (403 ${errJson?.error || "Unauthorized"}): verify Business ID and Shared Sync Token match the Hub configuration.`);
+        return;
+      }
+      if (!deltaAuthRes.ok) {
+        setHubError(`Hub delta test failed with HTTP ${deltaAuthRes.status} while testing ${normalizedUrl}.`);
+        return;
+      }
+
+      // Step 3: Persist verified configuration cleanly and start live synchronization
       if (typeof window !== "undefined" && window.alhadidDesktop?.setSyncConfig) {
         await window.alhadidDesktop.setSyncConfig(payload);
       }
@@ -69,12 +160,13 @@ export default function SyncStatusPage() {
         await startRealtimeSyncListeners();
         await syncNow();
         await refreshStats();
-        setHubMessage("Cloud Sync Hub saved and connected.");
+        setSecretInput("");
+        setHubMessage(`Cloud Sync Hub verified & connected (${normalizedUrl} • Firestore active).`);
       } else {
-        setHubMessage(json?.error || "Failed to save sync hub settings.");
+        setHubError(json?.error || "Failed to save sync hub settings.");
       }
     } catch (err: any) {
-      setHubMessage(err?.message || "Failed to save sync hub settings.");
+      setHubError(err?.message || "Failed to save sync hub settings.");
     } finally {
       setSavingHub(false);
     }
@@ -146,8 +238,10 @@ export default function SyncStatusPage() {
     }
   };
 
-  // Status Banner Message as specified in Requirement 3:
-  let statusBannerText = "Online - All Data Synced Successfully";
+  const isLocalOnlyMode = !mode || mode === "local-only";
+  const hasVerifiedCloudSync = !isLocalOnlyMode && lastSyncStatus === "SUCCESS" && status !== "SYNC_FAILED" && failedCount === 0;
+
+  let statusBannerText = "Connected to Cloud Sync Hub - Verifying Sync...";
   let statusBannerBg = "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400";
   let statusIcon = <CheckCircle2 size={20} className="text-emerald-500 shrink-0" />;
 
@@ -155,15 +249,25 @@ export default function SyncStatusPage() {
     statusBannerText = `You are Offline - ${pendingCount} Records Pending`;
     statusBannerBg = "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-400";
     statusIcon = <WifiOff size={20} className="text-rose-500 shrink-0" />;
-  } else if (failedCount > 0) {
-    statusBannerText = `${failedCount} Records Failed Sync (Retrying)`;
+  } else if (isLocalOnlyMode) {
+    statusBannerText =
+      pendingCount > 0
+        ? `Local-Only Mode - ${pendingCount} Unsynced Local Records Waiting for Hub`
+        : "Local-Only Mode - Not Connected to Cloud Sync Hub";
+    statusBannerBg = "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300";
+    statusIcon = <AlertCircle size={20} className="text-amber-500 shrink-0" />;
+  } else if (failedCount > 0 || status === "SYNC_FAILED") {
+    statusBannerText =
+      failedCount > 0
+        ? `${failedCount} Records Failed Sync (Retrying)`
+        : "Cloud Sync Failed - Check Hub URL or Shared Token";
     statusBannerBg = "bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-400";
     statusIcon = <AlertCircle size={20} className="text-red-500 shrink-0" />;
   } else if (pendingCount > 0) {
     statusBannerText = `${pendingCount} Records Pending Sync to Cloud`;
     statusBannerBg = "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-400";
     statusIcon = <Clock size={20} className="text-amber-500 shrink-0" />;
-  } else if (pendingCount === 0) {
+  } else if (hasVerifiedCloudSync) {
     statusBannerText = "All Data Synced - 0 Pending";
   }
 
@@ -206,7 +310,7 @@ export default function SyncStatusPage() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-              Cloud Sync Hub URL (optional for Desktop EXE)
+              Cloud Sync Hub URL (required for Multi-PC Sync)
             </label>
             <input
               type="text"
@@ -255,6 +359,9 @@ export default function SyncStatusPage() {
         {hubMessage && (
           <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{hubMessage}</p>
         )}
+        {hubError && (
+          <p className="text-xs font-semibold text-rose-700 dark:text-rose-400">{hubError}</p>
+        )}
       </form>
 
       {/* Real-Time Status Banner */}
@@ -264,8 +371,17 @@ export default function SyncStatusPage() {
           <div>
             <h3 className="text-base font-black tracking-tight">{statusBannerText}</h3>
             <p className="text-xs opacity-80 mt-0.5">
-              Auto-refreshes every 5 seconds • {isOnline ? "Cloud connected" : "Operating in local IndexedDB storage"}
-              {lastSyncTime && ` • Last synced: ${new Date(lastSyncTime).toLocaleTimeString()}`}
+              Auto-refreshes every 5 seconds •{" "}
+              {!isOnline
+                ? "Operating in local IndexedDB storage"
+                : isLocalOnlyMode
+                ? "Local storage active (no Cloud Sync Hub configured — this PC only)"
+                : status === "SYNC_FAILED" || failedCount > 0
+                ? `Cloud Sync Hub error${lastError ? `: ${lastError}` : ""}`
+                : hasVerifiedCloudSync
+                ? "Cloud Sync Hub connected & verified"
+                : "Connecting to Cloud Sync Hub..."}
+              {!isLocalOnlyMode && lastSyncTime && ` • Last synced: ${new Date(lastSyncTime).toLocaleTimeString()}`}
             </p>
           </div>
         </div>
@@ -340,8 +456,16 @@ export default function SyncStatusPage() {
           </div>
           <div>
             <p className="text-xs font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Network Status</p>
-            <h4 className={`text-lg font-black ${isOnline ? "text-emerald-600" : "text-rose-600"}`}>
-              {isOnline ? "Online (Firebase)" : "Offline Mode"}
+            <h4 className={`text-lg font-black ${!isOnline ? "text-rose-600" : isLocalOnlyMode ? "text-amber-600" : status === "SYNC_FAILED" ? "text-red-600" : "text-emerald-600"}`}>
+              {!isOnline
+                ? "Offline Mode"
+                : isLocalOnlyMode
+                ? "Local Only (No Hub)"
+                : status === "SYNC_FAILED"
+                ? "Hub Error"
+                : mode === "cloud-hub"
+                ? "Online (Firestore Hub)"
+                : "Online (Cloud Hub)"}
             </h4>
           </div>
         </div>
@@ -384,8 +508,14 @@ export default function SyncStatusPage() {
                 <tr>
                   <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
                     <CheckCircle2 size={36} className="mx-auto text-emerald-500 mb-2 opacity-50" />
-                    <p className="font-bold text-slate-700 dark:text-slate-300">All Data Synced - 0 Pending</p>
-                    <p className="text-[11px] text-slate-400 mt-1">All local records have been successfully saved to cloud storage.</p>
+                    <p className="font-bold text-slate-700 dark:text-slate-300">
+                      {isLocalOnlyMode ? "0 Queued Browser Operations (Local-Only)" : "All Data Synced - 0 Pending"}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      {isLocalOnlyMode
+                        ? "Data is saved strictly on this PC. Configure and verify a Cloud Sync Hub above to sync across PCs."
+                        : "All local records have been verified with the Cloud Sync Hub."}
+                    </p>
                   </td>
                 </tr>
               ) : (

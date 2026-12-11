@@ -46,11 +46,14 @@ export function getRuntimeSyncConfig(): RuntimeSyncConfig {
     const cfgPath = mods.path.join(dataDir, "sync-config.json");
     if (mods.fs.existsSync(cfgPath)) {
       const parsed = JSON.parse(mods.fs.readFileSync(cfgPath, "utf8"));
+      const preferDiskConfig = process.env.ALHADID_DESKTOP_MODE === "1";
+      const parsedUrl = typeof parsed?.cloudSyncUrl === "string" ? parsed.cloudSyncUrl.trim().replace(/\/+$/, "") : "";
+      const parsedSecret = typeof parsed?.syncSecretToken === "string" ? parsed.syncSecretToken.trim() : "";
       return {
-        cloudSyncUrl: envCloudUrl || String(parsed?.cloudSyncUrl || "").trim().replace(/\/+$/, ""),
+        cloudSyncUrl: preferDiskConfig ? (typeof parsed?.cloudSyncUrl === "string" ? parsedUrl : envCloudUrl) : (envCloudUrl || parsedUrl),
         businessId: String(parsed?.businessId || envBusinessId).trim(),
         deviceId: String(parsed?.deviceId || envDeviceId).trim(),
-        syncSecretToken: envSecret || String(parsed?.syncSecretToken || "").trim(),
+        syncSecretToken: preferDiskConfig ? (typeof parsed?.syncSecretToken === "string" ? parsedSecret : envSecret) : (envSecret || parsedSecret),
         autoSyncEnabled: parsed?.autoSyncEnabled !== false,
       };
     }

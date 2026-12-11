@@ -61,9 +61,11 @@ export async function getClientSyncConfig(forceRefresh = false): Promise<ClientS
     }
   } catch {}
 
-  const cloudSyncUrl = String(desktopCfg?.cloudSyncUrl || serverCfg?.cloudSyncUrl || "")
-    .trim()
-    .replace(/\/+$/, "");
+  const rawHubUrl =
+    desktopCfg && typeof desktopCfg.cloudSyncUrl === "string"
+      ? desktopCfg.cloudSyncUrl
+      : serverCfg?.cloudSyncUrl || "";
+  const cloudSyncUrl = String(rawHubUrl).trim().replace(/\/+$/, "");
   const hasCloudBridge = Boolean(serverCfg?.hasCloudBridge);
   const remoteConfigured = Boolean(cloudSyncUrl);
   const mode: ClientSyncConfig["mode"] = hasCloudBridge
@@ -80,7 +82,11 @@ export async function getClientSyncConfig(forceRefresh = false): Promise<ClientS
     businessId: String(desktopCfg?.businessId || serverCfg?.businessId || "al-hadeed-traders-main"),
     deviceId: String(desktopCfg?.deviceId || serverCfg?.deviceId || "browser-client"),
     autoSyncEnabled: desktopCfg?.autoSyncEnabled !== false && serverCfg?.autoSyncEnabled !== false,
-    syncSecretToken: String(desktopCfg?.syncSecretToken || ""),
+    syncSecretToken: String(
+      desktopCfg && typeof desktopCfg.syncSecretToken === "string"
+        ? desktopCfg.syncSecretToken
+        : ""
+    ),
   };
   cachedConfigAt = Date.now();
   return cachedSyncConfig;
