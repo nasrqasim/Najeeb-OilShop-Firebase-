@@ -123,8 +123,8 @@ export default function SyncStatusPage() {
         return;
       }
 
-      // Step 2: Verify Business ID + Shared Sync Token authentication against /api/sync/delta
-      const deltaAuthUrl = `${normalizedUrl}/api/sync/delta?businessId=${encodeURIComponent(effectiveBusinessId)}&collections=parties&limit=1`;
+      // Step 2: Verify Business ID + Shared Sync Token authentication against /api/sync/delta (fast bounded probe)
+      const deltaAuthUrl = `${normalizedUrl}/api/sync/delta?businessId=${encodeURIComponent(effectiveBusinessId)}&collections=parties&since=${encodeURIComponent(new Date().toISOString())}`;
       const deltaAuthRes = await fetch(deltaAuthUrl, {
         headers: {
           "Content-Type": "application/json",
@@ -158,10 +158,11 @@ export default function SyncStatusPage() {
       if (json?.ok) {
         invalidateCachedSyncConfig();
         await startRealtimeSyncListeners();
-        await syncNow();
         await refreshStats();
         setSecretInput("");
         setHubMessage(`Cloud Sync Hub verified & connected (${normalizedUrl} • Firestore active).`);
+        // Kick off initial bidirectional sync cleanly without blocking UI Save button for slow WAN pulls
+        syncNow().catch(() => {});
       } else {
         setHubError(json?.error || "Failed to save sync hub settings.");
       }
